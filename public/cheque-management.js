@@ -102,7 +102,22 @@
         return value ? `<rect x="${x}" y="${bottom - barHeight}" width="28" height="${barHeight}" rx="2" class="chq-chart-${kind}"/><text x="${labelX}" y="${labelY}" text-anchor="middle" class="chq-chart-value">${esc(label)}</text>` : '';
       }).join('') + `<text x="${center}" y="238" text-anchor="middle" class="chq-chart-axis chq-chart-month">${esc(item.label)}</text>`;
     }).join('');
-    return `<section class="chq-card chq-chart-card"><div class="chq-card-head"><h2><span class="chq-section-icon">${icon('chart')}</span>Monthly Cheques Views (AED)</h2><div class="chq-chart-legend"><span><i class="in"></i>Receivable (In)</span><span><i class="out"></i>Payable (Out)</span></div></div><div class="chq-chart-wrap"><svg viewBox="0 0 640 250" role="img" aria-label="Monthly outstanding cheque amounts for ${esc(months.map(item => item.label).join(', '))}">${grid}${bars}</svg></div></section>`;
+    const mobileAmount = value => Number(value).toLocaleString('en-AE', { notation: 'compact', maximumFractionDigits: 1 });
+    const mobileBottom = 204;
+    const mobileHeight = 174;
+    const mobileGrid = Array.from({ length: 5 }, (_, index) => {
+      const y = mobileBottom - index * mobileHeight / 4;
+      return `<line x1="42" y1="${y}" x2="354" y2="${y}" stroke="#e4ebf6"/><text x="36" y="${y + 4}" text-anchor="end" class="chq-chart-axis">${esc(mobileAmount(index * tick))}</text>`;
+    }).join('');
+    const mobileBars = months.map((item, index) => {
+      const center = 77 + index * 78;
+      const inTop = mobileBottom - item.incoming / ceiling * mobileHeight;
+      const outTop = mobileBottom - item.outgoing / ceiling * mobileHeight;
+      const closeLabels = item.incoming > 0 && item.outgoing > 0 && Math.abs(inTop - outTop) < 16;
+      const values = [[item.incoming, center - 24, 'in', closeLabels ? Math.max(15, inTop - 17) : Math.max(15, inTop - 5)], [item.outgoing, center + 2, 'out', Math.max(25, outTop - 5)]];
+      return values.map(([value, x, kind, labelY]) => value ? `<rect x="${x}" y="${mobileBottom - value / ceiling * mobileHeight}" width="20" height="${value / ceiling * mobileHeight}" rx="2" class="chq-chart-${kind}"><title>${esc(item.label)} ${kind === 'in' ? 'Receivable' : 'Payable'}: ${esc(money(value))}</title></rect><text x="${x + 10}" y="${labelY}" text-anchor="middle" class="chq-chart-value">${esc(mobileAmount(value))}</text>` : '').join('') + `<text x="${center}" y="229" text-anchor="middle" class="chq-chart-axis chq-chart-month">${esc(item.label)}</text>`;
+    }).join('');
+    return `<section class="chq-card chq-chart-card"><div class="chq-card-head"><h2><span class="chq-section-icon">${icon('chart')}</span>Monthly Cheques Views (AED)</h2><div class="chq-chart-legend"><span><i class="in"></i>Receivable (In)</span><span><i class="out"></i>Payable (Out)</span></div></div><div class="chq-chart-wrap"><svg class="chq-chart-desktop" viewBox="0 0 640 250" role="img" aria-label="Monthly outstanding cheque amounts for ${esc(months.map(item => item.label).join(', '))}">${grid}${bars}</svg><svg class="chq-chart-mobile" viewBox="0 0 360 240" role="img" aria-label="Monthly outstanding cheque amounts for ${esc(months.map(item => item.label).join(', '))}">${mobileGrid}${mobileBars}</svg></div></section>`;
   };
   const directionList = (rows, type) => {
     const payable = type === 'Issued';

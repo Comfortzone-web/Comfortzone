@@ -766,13 +766,20 @@ function toggleActiveSidebarGroup(group) {
 
 function applySidebarSubnavVisibility() {
   document.querySelector('[data-inventory-view="ool"]')?.classList.toggle("hidden", !["ADMIN","STAFF"].includes(norm(currentUser?.role)));
-  const poOnly = isPoOnlyUser();
   const activeGroup = activeSidebarGroup();
-  $("#salesDeskSubnav")?.classList.toggle("hidden", poOnly || activeGroup !== "sales" || collapsedSidebarGroups.has("sales"));
-  $("#projectSubnav")?.classList.toggle("hidden", poOnly || activeGroup !== "workflow" || collapsedSidebarGroups.has("workflow"));
-  $("#inventorySubnav")?.classList.toggle("hidden", poOnly || activeGroup !== "inventory" || collapsedSidebarGroups.has("inventory"));
-  $("#maintenanceSubnav")?.classList.toggle("hidden", activeGroup !== "maintenance" || collapsedSidebarGroups.has("maintenance"));
-  $("#maintenanceBtn")?.setAttribute("aria-expanded", String(activeGroup === "maintenance" && !collapsedSidebarGroups.has("maintenance")));
+  [
+    ["sales", "salesDeskBtn", "salesDeskSubnav"],
+    ["workflow", "newProjectBtn", "projectSubnav"],
+    ["inventory", "inventoryBtn", "inventorySubnav"],
+    ["maintenance", "maintenanceBtn", "maintenanceSubnav"]
+  ].forEach(([group, buttonId, subnavId]) => {
+    const button = $("#" + buttonId);
+    const expanded = !button?.disabled && activeGroup === group && !collapsedSidebarGroups.has(group);
+    const subnav = $("#" + subnavId);
+    subnav?.classList.toggle("hidden", !expanded);
+    if (subnav) subnav.inert = !expanded;
+    button?.setAttribute("aria-expanded", String(expanded));
+  });
 }
 
 function applyRoleAccess() {
@@ -788,6 +795,7 @@ function applyRoleAccess() {
       : id === "inventoryBtn" ? "inventory" : id === "salesDeskBtn" ? "sales" : "workflow");
     button.disabled = locked;
     button.classList.toggle("locked-nav", locked);
+    button.classList.toggle("hidden", locked);
     if (locked) button.title = poOnly ? "Locked for MTS users" : "Locked for Staff users";
     else button.removeAttribute("title");
   });

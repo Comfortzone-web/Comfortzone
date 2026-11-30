@@ -78,7 +78,7 @@
 .chq-header-controls #chqTopStatus{width:125px}
 .chq-header-controls #chqTopSearch{width:205px}
 .topbar:has(#chqTopCompany) #chequeNewTop{flex:0 0 auto;height:40px;padding:0 13px;font-size:12px}
-#chequeManagementBtn.active,#chequeManagementBtn.active:hover{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:8px;font-weight:400;box-shadow:none}
+#chequeManagementBtn.active,#chequeManagementBtn.active:hover{background:#1677ff;color:#fff;border:0;border-radius:9px;font-weight:700;box-shadow:none}
 @media(max-width:1450px){.topbar:has(#chqTopCompany){height:auto;min-height:88px;flex-wrap:wrap}.topbar:has(#chqTopCompany)>div:first-child{flex:1 1 100%;width:auto}.topbar:has(#chqTopCompany) #viewActions{width:100%;justify-content:flex-start}}
 @media(max-width:680px){.topbar:has(#chqTopCompany)>div:first-child{min-width:0}.topbar:has(#chqTopCompany) h1{font-size:20px;white-space:normal}.chq-header-controls{width:100%}.chq-header-controls #chqTopCompany,.chq-header-controls #chqTopType,.chq-header-controls #chqTopStatus{flex:1 1 120px;width:auto}.chq-header-controls #chqTopSearch{width:100%}}
 .chq-extraction-warning{grid-column:1/-1;margin:0 0 12px;padding:10px 12px;border:1px solid #f5c7c7;border-radius:8px;background:#fff1f1;color:#9b1c1c;font:600 13px/1.4 Inter,Arial,sans-serif}
@@ -250,3 +250,99 @@
 .chq-modal footer .chq-discard-duplicate{flex:none;margin-right:0;background:#fff1f2;color:#b4232d;border-color:#fecdd3;font-weight:700}
 @media(max-width:650px){.chq-modal-footer-notice{flex-basis:100%;margin-bottom:4px}}
 .chq-initial-content{min-height:104px;display:flex;align-items:center;justify-content:center;gap:5px;color:#667c9b;font-size:12px}.chq-register-card .chq-initial-content{min-height:84px}.chq-initial-content .chq-upload-spinner{margin:0 5px 0 0}
+
+.chq-chart-wrap .chq-chart-mobile{display:none}
+
+/* Cheque Tracker phone layout. Tablet and desktop keep their existing layout. */
+@media (max-width:480px){
+  .app-shell:has(#chequeManagementView:not(.hidden)){overflow-x:hidden;overflow-y:auto}
+  .app-shell:has(#chequeManagementView:not(.hidden)) .topbar:has(#chqTopCompany){display:grid;grid-template-columns:minmax(0,1fr);flex:0 0 auto;width:100%;height:auto;min-height:0;gap:10px;padding:12px;background:#f7f9fd;border:0}
+  .topbar:has(#chqTopCompany)>div:first-child{width:100%;min-width:0;max-width:none;flex:none;padding:13px 12px;border:1px solid #dce8f9;border-radius:14px;background:linear-gradient(115deg,#f0f6ff,#e8f2ff);box-shadow:none}
+  .topbar:has(#chqTopCompany) h1{font-size:20px;line-height:1.2;white-space:normal;gap:9px}
+  .topbar:has(#chqTopCompany) p{margin:2px 0 0 49px;font-size:11px;line-height:1.35}
+  .topbar:has(#chqTopCompany) .chq-title-icon{width:40px;height:40px;flex:0 0 40px;border-radius:10px;background:#dbeaff}
+  .topbar:has(#chqTopCompany) .chq-title-icon svg{width:25px;height:25px}
+  .topbar:has(#chqTopCompany) #viewActions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-width:0;margin:0}
+  .topbar:has(#chqTopCompany) .chq-header-controls{display:contents}
+  .topbar:has(#chqTopCompany) #chqTopCompany{grid-column:1/-1;width:100%;height:42px;min-width:0}
+  .topbar:has(#chqTopCompany) #chqTopSearch{grid-column:1;width:100%;height:42px;min-width:0;padding:0 10px;font-size:12px}
+  .topbar:has(#chqTopCompany) #chequeNewTop{grid-column:2;width:auto;height:42px;min-width:0;padding:0 11px;font-size:11px;white-space:nowrap}
+  #chequeManagementView{flex:0 0 auto;width:100%;min-width:0;padding:0!important;overflow:visible;background:#f7f9fd}
+  #chequeManagementRoot{width:100%;min-width:0}
+  .chq-page{width:100%;min-width:0;padding:0 12px 20px;gap:14px;background:#f7f9fd}
+  .chq-dashboard-grid{grid-template-columns:minmax(0,1fr);gap:14px;width:100%;min-width:0}
+  .chq-dashboard-grid>.chq-card,.chq-register-card{width:100%;min-width:0;max-width:none}
+  .chq-card{padding:12px;border-color:#dce6f4;border-radius:13px;box-shadow:0 2px 8px #10234d09}
+  .chq-dashboard-grid .chq-card-head h2,.chq-register-head h2{font-size:15px;line-height:1.25;min-width:0}
+  .chq-dashboard-grid .chq-section-icon{width:22px;height:22px}
+  .chq-dashboard-grid .chq-section-icon svg{width:21px;height:21px}
+  .chq-flow-card .chq-card-head,.chq-chart-card .chq-card-head{display:grid;justify-content:stretch;gap:9px;margin-bottom:10px}
+  .chq-flow-options{justify-self:center;margin:0}
+  .chq-flow-options button{min-width:105px;padding:8px 11px;font-size:11px}
+  .chq-flow-scroll{width:100%;max-width:100%;overflow-x:auto;overflow-y:auto;overscroll-behavior-inline:contain}
+  .chq-flow-table{width:100%;min-width:0;table-layout:fixed}
+  .chq-flow-table th:first-child{width:24%}
+  .chq-flow-table th:nth-child(2){width:22%}
+  .chq-flow-table th:nth-child(n+3){width:18%}
+  .chq-flow-table th,.chq-flow-table td{padding:7px 3px;font-size:9px;line-height:1.2}
+  .chq-flow-table td{height:35px}
+  .chq-flow-table th:nth-child(n+3),.chq-flow-table td:nth-child(n+3){text-align:right}
+  .chq-flow-table td.chq-money{font-size:9px;letter-spacing:-.035em;white-space:nowrap}
+  .chq-flow-table td:first-child strong{white-space:nowrap}
+  .chq-flow-table td:first-child small{font-size:9px}
+  .chq-flow-table tfoot td{position:static}
+  .chq-flow-table tfoot td:first-child{font-size:9px}
+  .chq-flow-table .chq-empty{height:48px!important;padding:12px 6px!important;font-size:11px}
+  .chq-chart-card .chq-chart-legend{margin:0;justify-content:flex-end;gap:9px;flex-wrap:nowrap;font-size:9px}
+  .chq-chart-legend i{width:8px;height:8px}
+  .chq-chart-wrap{width:100%;min-width:0;min-height:0}
+  .chq-chart-wrap .chq-chart-desktop{display:none}
+  .chq-chart-wrap .chq-chart-mobile{display:block;width:100%;height:auto;max-height:none;overflow:hidden}
+  .chq-chart-mobile .chq-chart-axis{font-size:12px}
+  .chq-chart-mobile .chq-chart-value{font-size:12px}
+  .chq-direction-card{padding:0;min-width:0}
+  .chq-direction-head{display:grid;justify-content:stretch;gap:5px;min-height:0;padding:9px 10px;background:#10345c}
+  .chq-direction-head h2{font-size:13px;line-height:1.2;overflow-wrap:anywhere}
+  .chq-direction-head>strong{padding-left:31px;font-size:12px;line-height:1.2;white-space:normal;overflow-wrap:anywhere}
+  .chq-direction-icon{width:25px;height:25px}
+  .chq-direction-scroll{max-height:none;overflow-x:hidden}
+  .chq-direction-table{width:100%;min-width:0;table-layout:fixed}
+  .chq-direction-table th:nth-child(2),.chq-direction-table td:nth-child(2),.chq-direction-table th:nth-child(3),.chq-direction-table td:nth-child(3){display:none}
+  .chq-direction-table th:first-child,.chq-direction-table td:first-child{width:51%;text-align:left}
+  .chq-direction-table th:last-child,.chq-direction-table td:last-child{width:49%;text-align:right}
+  .chq-direction-table th,.chq-direction-table td{padding:7px 8px;height:34px;font-size:10px;white-space:nowrap}
+  .chq-direction-card.payable .chq-direction-table tbody tr:nth-child(even){background:#fff2f2}
+  .chq-direction-card.receivable .chq-direction-table tbody tr:nth-child(even){background:#edf9f0}
+  .chq-register-head{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin-bottom:10px}
+  .chq-register-head h2{width:auto;margin:0}
+  .chq-register-types,.chq-register-view{margin:0;max-width:100%}
+  .chq-register-head .chq-segments button{padding:8px 10px;font-size:11px}
+  .chq-register-head .chq-register-notice:not([hidden]){order:4;width:100%;text-align:left}
+  .chq-register-table{min-width:790px}
+  .chq-register-card .chq-table-wrap{width:100%;max-width:100%;overflow-x:auto}
+  .chq-register-card:has(.chq-calendar){overflow-x:hidden}
+  .chq-calendar-view{width:100%;max-width:100%;overflow-x:auto}
+  .chq-calendar-view .chq-calendar-head{width:max-content;min-width:100%;margin:8px 0 13px;gap:8px}
+  .chq-calendar-view .chq-calendar-head strong{min-width:160px;font-size:15px}
+  .chq-calendar-view .chq-calendar{min-width:650px}
+  .chq-pagination{gap:8px;font-size:10px}
+  .chq-pagination div{gap:4px}
+  .chq-pagination button{padding:5px 6px;font-size:10px}
+  .chq-overlay{padding:8px}
+  .chq-modal{width:100%;max-height:calc(100dvh - 16px)}
+  .chq-modal header,.chq-modal footer{padding:12px}
+  .chq-modal-body{padding:12px;gap:12px}
+}
+
+@media (max-width:399px){
+  .chq-flow-table{min-width:430px}
+  .chq-register-view{justify-self:start}
+}
+
+@media (min-width:400px) and (max-width:480px){
+  .chq-dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .chq-flow-card,.chq-chart-card{grid-column:1/-1}
+  .chq-register-head{grid-template-columns:minmax(0,1fr) auto}
+  .chq-register-head h2{grid-column:1/-1}
+  .chq-register-head .chq-segments button{padding:8px 6px;font-size:10px}
+}

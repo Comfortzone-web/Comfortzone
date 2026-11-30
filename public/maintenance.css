@@ -1,7 +1,3 @@
-.sidebar { overflow-y: auto; }
-.maintenance-nav-button { display: flex; justify-content: space-between; align-items: center; }
-.maintenance-chevron { display: block; width: 8px; height: 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .18s; }
-.maintenance-nav-button[aria-expanded="true"] .maintenance-chevron { transform: rotate(225deg); }
 .maintenance-subnav { border-left: 1px solid #36527c; margin-left: 17px; padding-left: 9px; gap: 2px; }
 .maintenance-subnav button { font-size: 13px; min-height: 34px; }
 .maintenance-mode .topbar { display: none; }

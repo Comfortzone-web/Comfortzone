@@ -8,14 +8,14 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/app-icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="/app-icon-192.png">
-  <link rel="stylesheet" href="/styles.css?v=20261130-return-number">
+  <link rel="stylesheet" href="/styles.css?v=20261130-sidebar-scroll">
   <link rel="stylesheet" href="/projects.css?v=20261106-five-kpis">
   <link rel="stylesheet" href="/maintenance.css?v=20261104-work-order-map-mobile">
   <link rel="stylesheet" href="/dx-workflow.css?v=20261125-boq-price-validation">
   <link rel="stylesheet" href="/vrv-workflow.css?v=20261125-boq-price-validation">
   <link rel="stylesheet" href="/ool.css?v=20261128-staff-po-access">
   <link rel="stylesheet" href="/supplier-dn.css?v=20261124-match-quantity">
-  <link rel="stylesheet" href="/cheque-management.css?v=20261130-fast-open">
+  <link rel="stylesheet" href="/cheque-management.css?v=20261130-mobile">
 </head>
 <body class="auth-pending">
   <div class="mobile-app-bar">
@@ -32,7 +32,8 @@
         <span>Daikin Authorized Dealer</span>
       </div>
     </div>
-    <button id="salesDeskBtn" class="nav-button">Sales Desk</button>
+    <nav class="sidebar-nav" aria-label="Main navigation">
+    <button id="salesDeskBtn" class="nav-button" aria-controls="salesDeskSubnav" aria-expanded="false"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Sales Desk</span><span class="sidebar-chevron" aria-hidden="true"></span></button>
     <div id="salesDeskSubnav" class="subnav hidden">
       <button data-sales-view="dashboard">Dashboard</button>
       <button data-sales-view="leads">Leads</button>
@@ -42,13 +43,13 @@
       <button data-sales-view="projects">Projects</button>
       <button data-sales-view="orderBook">Order Book</button>
     </div>
-    <button id="newProjectBtn" class="nav-button active">Workflow</button>
+    <button id="newProjectBtn" class="nav-button active" aria-controls="projectSubnav" aria-expanded="true"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Workflow</span><span class="sidebar-chevron" aria-hidden="true"></span></button>
     <div id="projectSubnav" class="subnav">
       <button id="workflowCanvasBtn">VRV Workflow</button>
       <button id="dxWorkflowBtn">DX Workflow</button>
       <button id="documentsBtn">My WorkFlows</button>
     </div>
-    <button id="inventoryBtn" class="nav-button">Inventory</button>
+    <button id="inventoryBtn" class="nav-button" aria-controls="inventorySubnav" aria-expanded="false"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Inventory</span><span class="sidebar-chevron" aria-hidden="true"></span></button>
     <div id="inventorySubnav" class="subnav hidden">
       <button data-inventory-view="dashboard">Dashboard</button>
       <button data-inventory-view="supplier">Supplier DN</button>
@@ -56,11 +57,11 @@
       <button data-inventory-view="stock">Stock</button>
       <button data-inventory-view="ool">OOL List</button>
     </div>
-    <button id="chequeManagementBtn" class="nav-button">Cheque Tracker</button>
-    <button id="purchaseOrdersBtn" class="nav-button">Purchase Orders</button>
-    <button id="areaCalculationBtn" class="nav-button">Area Calculation</button>
-    <button id="projectsBtn" class="nav-button">Projects</button>
-    <button id="maintenanceBtn" class="nav-button maintenance-nav-button" aria-expanded="false">Maintenance <span class="maintenance-chevron" aria-hidden="true"></span></button>
+    <button id="chequeManagementBtn" class="nav-button"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Cheque Tracker</span></button>
+    <button id="purchaseOrdersBtn" class="nav-button"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Purchase Orders</span></button>
+    <button id="areaCalculationBtn" class="nav-button"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Area Calculation</span></button>
+    <button id="projectsBtn" class="nav-button"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Projects</span></button>
+    <button id="maintenanceBtn" class="nav-button maintenance-nav-button" aria-controls="maintenanceSubnav" aria-expanded="false"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Maintenance</span><span class="sidebar-chevron maintenance-chevron" aria-hidden="true"></span></button>
     <div id="maintenanceSubnav" class="subnav maintenance-subnav hidden">
       <button data-maintenance-view="dashboard">Dashboard</button>
       <button data-maintenance-view="amc">AMC Register</button>
@@ -70,9 +71,10 @@
       <button data-maintenance-view="technicians">Technicians</button>
       <button data-maintenance-view="reports">Service Reports</button>
     </div>
+    </nav>
     <div class="sidebar-footer">
-      <button id="settingsBtn" class="nav-button">Settings</button>
-      <button id="logoutBtn" class="nav-button">Logout</button>
+      <button id="settingsBtn" class="nav-button"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Settings</span></button>
+      <button id="logoutBtn" class="nav-button"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Logout</span></button>
     </div>
   </aside>
 
@@ -192,9 +194,9 @@
   <script src="/vrv-manual-ui.js?v=20261116-outdoor-refnet-kits"></script>
   <script src="/vrv-workflow.js?v=20261126-custom-column-tags"></script>
   <script src="/ool-ui.js?v=20261130-fast-open"></script>
-  <script src="/cheque-management.js?v=20261130-fast-open"></script>
+  <script src="/cheque-management.js?v=20261130-mobile"></script>
   <script src="/staff-po-settings.js?v=20261128-heading-status"></script>
-  <script src="/app.js?v=20261130-fast-open"></script>
+  <script src="/app.js?v=20261130-role-sidebar"></script>
   <script>
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {}));
