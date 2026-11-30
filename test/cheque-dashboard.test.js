@@ -6,14 +6,14 @@ const vm = require('node:vm');
 
 function dashboard() {
   const source = fs.readFileSync(path.join(__dirname, '../public/cheque-management.js'), 'utf8');
-  const exposed = source.replace('  window.chequeManagement = {', '  window.dashboardTest = { state, filtered, chequeFlow, monthlyChart, directionList, calendar };\n  window.chequeManagement = {');
+  const exposed = source.replace('  window.chequeManagement = {', '  window.dashboardTest = { state, filtered, chequeFlow, monthlyChart, directionList, calendar, register, modal, discardDuplicateUpload };\n  window.chequeManagement = {');
   class FixedDate extends Date {
     constructor(...args) { super(...(args.length ? args : ['2026-11-27T08:00:00Z'])); }
     static now() { return Date.parse('2026-11-27T08:00:00Z'); }
   }
   const window = {};
   const root = { addEventListener() {} };
-  vm.runInNewContext(exposed, { window, document: { getElementById: () => root }, Date: FixedDate, Intl, URL, fetch: () => {} });
+  vm.runInNewContext(exposed, { window, document: { getElementById: () => root, querySelector: () => null }, Date: FixedDate, Intl, URL, fetch: () => {} });
   return window.dashboardTest;
 }
 
@@ -120,4 +120,24 @@ test('today deposit is highlighted in flow and direction tables and party stays 
   assert.match(view.chequeFlow(view.filtered()), /class="chq-today-deposit-row"/);
   assert.match(view.chequeFlow(view.filtered()), /class="chq-party-cell"><span title="A long hardware supplier name/);
   assert.match(view.directionList(view.filtered(), 'Issued'), /class="chq-today-deposit-row"/);
+});
+
+test('duplicate upload shows a distinct badge and a notice beside the form status', () => {
+  const view = dashboard();
+  const saved = row('saved', '2026-11-27', 'Received', 100);
+  saved.chequeNo = '000262';
+  view.state.data = { isAdmin: true, companies: [{ id: 'a', name: 'Company A' }], records: [saved] };
+  view.state.pendingUploads = [{ id: 'pending', stage: 'Duplicate', error: 'Already recorded', file: { name: 'duplicate.jpg' }, details: { companyId: 'a', chequeNo: '262', type: 'Received' } }];
+  assert.match(view.register(view.filtered()), /chq-badge duplicate[^>]*>Duplicate<\/span>/);
+  view.state.modal = { fresh: true, editing: true, record: { companyId: 'a', type: 'Received', chequeNo: '262', chequeDate: '2026-11-27', amount: 100, party: 'Customer' } };
+  const dialog = view.modal();
+  assert.match(dialog, /chq-modal-footer-notice duplicate/);
+  assert.match(dialog, /data-discard-duplicate/);
+  assert.ok(dialog.indexOf('data-discard-duplicate') < dialog.indexOf('chq-modal-footer-notice'));
+  assert.ok(dialog.indexOf('chq-modal-footer-notice') < dialog.indexOf('chq-footer-status'));
+  view.state.modal.pendingUploadId = 'pending';
+  view.discardDuplicateUpload();
+  assert.equal(view.state.modal, null);
+  assert.equal(view.state.pendingUploads.length, 0);
+  assert.equal(view.state.data.records.length, 1);
 });

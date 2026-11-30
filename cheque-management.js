@@ -48,7 +48,12 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
   const visible = (record, user) => admin(user) || record.uploadedById === user.id;
   const safe = (record, user) => admin(user) ? { ...record, status: currentStatus(record), legacyCleared: record.status === 'Cleared' } : { ...record, status: currentStatus(record), legacyCleared: record.status === 'Cleared', history: (record.history || []).map(entry => ({ ...entry, changes: undefined })) };
   const validDate = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date));
-  const uniqueKey = record => `${record.companyId}\u0000${text(record.chequeNo).toUpperCase().replace(/[\s-]/g, '')}`;
+  const chequeNumberKey = value => {
+    const normalized = text(value).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return /^\d+$/.test(normalized) ? normalized.replace(/^0+(?=\d)/, '') : normalized;
+  };
+  const uniqueKey = record => `${record.companyId}\u0000${chequeNumberKey(record.chequeNo)}`;
+  const duplicate = (res, record) => send(res, 409, { code: 'DUPLICATE_CHEQUE', error: `Cheque ${record.chequeNo} is already recorded for this company. This upload was not saved.` });
   const save = async store => write(store);
   const failure = (res, status, error) => send(res, status, { error });
   async function route(req, res, url, user) {
@@ -178,7 +183,7 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
       const store = await read();
       const candidate = { companyId: body.companyId, chequeNo: body.chequeNo };
       const existing = (store.records || []).find(record => uniqueKey(record) === uniqueKey(candidate));
-      if (existing) return failure(res, 409, `Cheque ${existing.chequeNo} was already uploaded for this company`);
+      if (existing) return duplicate(res, existing);
       if (file && (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.mimeType) || file.body.length > 12 * 1024 * 1024)) return failure(res, 400, 'Upload a JPG, PNG, or PDF under 12 MB');
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
@@ -244,7 +249,8 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
           const matches = companyMatches(companies, next.payee);
           if (matches.length !== 1 || matches[0].id !== next.companyId) return failure(res, 400, 'Payee does not match the selected company. Correct the payee or add its alias in Cheque Settings.');
         }
-        if (latestStore.records.some(item => item.id !== latest.id && uniqueKey(item) === uniqueKey(next))) return failure(res, 409, 'Cheque number already uploaded for this company');
+        const existing = latestStore.records.find(item => item.id !== latest.id && uniqueKey(item) === uniqueKey(next));
+        if (existing) return duplicate(res, existing);
         const changes = [...Object.keys(body).filter(key => next[key] !== latest[key]), ...(['status', 'statusMode'].filter(key => next[key] !== latest[key]))];
         next.updatedAt = new Date().toISOString();
         next.history = [...latest.history, { at: next.updatedAt, byId: user.id, byName: user.name, action: 'Edited', fields: changes, changes: Object.fromEntries(changes.map(key => [key, { from: latest[key], to: next[key] }])) }];

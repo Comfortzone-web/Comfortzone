@@ -1068,6 +1068,7 @@ function defaultInventory() {
     customers: [],
     supplierDns: [],
     deliveryNotes: [],
+    returnDeliveryNotes: [],
     uploads: []
   };
 }
@@ -1784,6 +1785,7 @@ function salesProjectStatusView(store, project, inventory) {
   const projectName = inventoryNorm(project.name || "");
   const customer = inventoryNorm(project.customer || "");
   const noteQuantities = new Map();
+  const returnedQuantities = new Map();
   for (const note of inventory.deliveryNotes || []) {
     if (!["Issued", "Delivered"].includes(note.status) || !projectName
       || inventoryNorm(note.projectName || note.project || "") !== projectName
@@ -1793,13 +1795,20 @@ function salesProjectStatusView(store, project, inventory) {
       noteQuantities.set(model, (noteQuantities.get(model) || 0) + Number(line.qtyGoingOut || line.qty || line.quantity || 0));
     }
   }
+  for (const note of inventory.returnDeliveryNotes || []) {
+    if (note.status !== "Confirmed" || !note.deliveryNoteId || inventoryNorm(note.projectName) !== projectName || (customer && inventoryNorm(note.customerName) !== customer)) continue;
+    for (const line of note.lines || []) {
+      const model = inventoryNorm(line.modelNo);
+      returnedQuantities.set(model, (returnedQuantities.get(model) || 0) + Number(line.qty || 0));
+    }
+  }
   const orderNo = cleanCell(project.orderBookNo).toLowerCase();
   const projectNo = cleanCell(project.projectNo || project.projectId).toLowerCase();
   const order = store.orderBook.find(entry => orderNo && cleanCell(entry.orderNo).toLowerCase() === orderNo
     || projectNo && cleanCell(entry.projectNo).toLowerCase() === projectNo && cleanCell(entry.customer).toLowerCase() === cleanCell(project.customer).toLowerCase());
   const statusProject = { ...project, boq: (project.boq || []).map(row => ({
     ...row,
-    deliveredQty: Math.max(Number(row.deliveredQty || 0), noteQuantities.get(inventoryNorm(row.model || row.modelNo)) || 0)
+    deliveredQty: Math.max(0, Math.max(Number(row.deliveredQty || 0), noteQuantities.get(inventoryNorm(row.model || row.modelNo)) || 0) - (returnedQuantities.get(inventoryNorm(row.model || row.modelNo)) || 0))
   })) };
   const status = salesProjectAutoStatusServer(statusProject, order);
   return { project: { ...salesProjectWithPayment(store, project), status }, order, status };
@@ -5393,11 +5402,101 @@ async function handleApi(req, res) {
     return send(res, 200, await inventoryView(inventory));
   }
 
+  if (req.method === "POST" && url.pathname === "/api/inventory/return-delivery-notes") {
+    const inventory = await readInventory();
+    const body = await readJson(req);
+    const existing = (inventory.returnDeliveryNotes || []).find(note => note.id === body.id);
+    if (body.id && !existing) return notFound(res);
+    if (existing?.status === "Cancelled") return send(res, 400, { error: "Cancelled returns cannot be edited." });
+    if (existing?.status === "Confirmed" && !isAdmin(user)) return sendForbidden(res);
+    if (existing?.status === "Confirmed" && (!["Confirmed", "Draft"].includes(body.status) || body.deliveryNoteId !== existing.deliveryNoteId || parseServerDate(body.date) !== parseServerDate(existing.date))) return send(res, 400, { error: "Confirmed returns may be saved as drafts but must keep their original Delivery Note and date." });
+    if (existing && !isAdmin(user) && existing.createdById !== user.id) return sendForbidden(res);
+    const source = body.deliveryNoteId ? (inventory.deliveryNotes || []).find(note => note.id === body.deliveryNoteId && ["Issued", "Delivered"].includes(note.status)) : null;
+    if (body.deliveryNoteId && !source) return send(res, 400, { error: "Select a valid issued Delivery Note." });
+    const customerName = source?.customerName || cleanCell(body.customerName || "");
+    if (!customerName) return send(res, 400, { error: "Select a customer." });
+    const returnDate = parseServerDate(body.date || todayISO());
+    const sourceDate = parseServerDate(source?.date);
+    if (!returnDate || sourceDate && returnDate < sourceDate) return send(res, 400, { error: "Return date must be on or after the original Delivery Note date." });
+    const sourceQty = new Map();
+    const stockModels = source ? null : computeInventory(inventory).stockByModel;
+    for (const line of source?.lines || []) { const key = inventoryNorm(line.modelNo); sourceQty.set(key, (sourceQty.get(key) || 0) + Number(line.qtyGoingOut || 0)); }
+    const priorQty = new Map();
+    for (const note of inventory.returnDeliveryNotes || []) {
+      if (note.id === existing?.id || note.deliveryNoteId !== source?.id || note.status !== "Confirmed") continue;
+      for (const line of note.lines || []) { const key = inventoryNorm(line.modelNo); priorQty.set(key, (priorQty.get(key) || 0) + Number(line.qty || 0)); }
+    }
+    const lines = [];
+    const requested = new Map();
+    for (const row of body.lines || []) {
+      const modelNo = cleanCell(row.modelNo || "").toUpperCase();
+      const key = inventoryNorm(modelNo);
+      const qty = Number(row.qty);
+      const usableQty = Number(row.usableQty);
+      if (!key || !Number.isInteger(qty) || qty <= 0 || !Number.isInteger(usableQty) || usableQty < 0 || usableQty > qty) return send(res, 400, { error: `Check returned and usable quantities for ${modelNo || "each model"}.` });
+      if (source && !sourceQty.has(key)) return send(res, 400, { error: `${modelNo} is not on the selected Delivery Note.` });
+      const stockModel = inventory.models.find(model => inventoryNorm(model.modelNo) === key) || stockModels?.[key];
+      if (!source && !stockModel) return send(res, 400, { error: `Select a stock model for ${modelNo}.` });
+      requested.set(key, (requested.get(key) || 0) + qty);
+      if (source && requested.get(key) > sourceQty.get(key) - (priorQty.get(key) || 0)) return send(res, 400, { error: `Returned quantity exceeds the remaining delivered quantity for ${modelNo}.` });
+      const sourceLine = (source?.lines || []).find(line => inventoryNorm(line.modelNo) === key);
+      lines.push({ id: row.id || id(), modelNo: stockModel?.modelNo || modelNo, description: sourceLine?.description || stockModel?.description || "", qty, usableQty });
+    }
+    if (!lines.length) return send(res, 400, { error: "Add at least one returned model." });
+    const status = body.status === "Confirmed" ? "Confirmed" : "Draft";
+    if (status === "Confirmed" && !isAdmin(user)) return sendForbidden(res);
+    if (existing?.status === "Confirmed" && !returnEditKeepsStockAvailable(inventory, existing, status === "Confirmed" ? lines : [])) return send(res, 400, { error: status === "Draft" ? "Cannot save as draft: returned stock has already been used." : "Cannot reduce returned stock that has already been used." });
+    const rdnNo = existing?.rdnNo || nextReturnDeliveryNo(inventory.returnDeliveryNotes || []);
+    const note = { id: existing?.id || id(), rdnNo, date: returnDate, deliveryNoteId: source?.id || "", deliveryNoteNo: source?.dnNo || "", customerName, projectName: source?.projectName || cleanCell(body.projectName || ""), projectNo: source?.projectNo || "", status, lines, notes: cleanCell(body.notes || ""), createdById: existing?.createdById || user.id, createdByName: existing?.createdByName || user.name || "", createdAt: existing?.createdAt || new Date().toISOString(), confirmedAt: status === "Confirmed" ? existing?.confirmedAt || new Date().toISOString() : "" };
+    if (existing) Object.assign(existing, note); else inventory.returnDeliveryNotes.unshift(note);
+    await writeInventory(inventory);
+    return send(res, 200, await inventoryView(inventory));
+  }
+
+  if (req.method === "POST" && url.pathname.match(/^\/api\/inventory\/return-delivery-notes\/[^/]+\/cancel$/)) {
+    if (!isAdmin(user)) return sendForbidden(res);
+    const inventory = await readInventory();
+    const note = (inventory.returnDeliveryNotes || []).find(item => item.id === url.pathname.split("/")[4]);
+    if (!note) return notFound(res);
+    if (note.status === "Confirmed") {
+      const stock = computeInventory(inventory).stockByModel;
+      const needed = new Map();
+      for (const line of note.lines || []) { const key = inventoryNorm(line.modelNo); needed.set(key, (needed.get(key) || 0) + Number(line.usableQty || 0)); }
+      for (const [key, qty] of needed) if (Number(stock[key]?.qty || 0) < qty) return send(res, 400, { error: `Cannot cancel ${note.rdnNo}: returned stock has already been used.` });
+    }
+    note.status = "Cancelled";
+    await writeInventory(inventory);
+    return send(res, 200, await inventoryView(inventory));
+  }
+
+  if (req.method === "DELETE" && url.pathname.match(/^\/api\/inventory\/return-delivery-notes\/[^/]+$/)) {
+    const inventory = await readInventory();
+    const note = (inventory.returnDeliveryNotes || []).find(item => item.id === url.pathname.split("/").pop());
+    if (!note) return notFound(res);
+    if (note.status !== "Draft" || !isAdmin(user) && note.createdById !== user.id) return sendForbidden(res);
+    inventory.returnDeliveryNotes = inventory.returnDeliveryNotes.filter(item => item.id !== note.id);
+    await writeInventory(inventory);
+    return send(res, 200, await inventoryView(inventory));
+  }
+
+  if (req.method === "GET" && url.pathname.match(/^\/api\/inventory\/return-delivery-notes\/[^/]+\/pdf$/)) {
+    const inventory = await readInventory();
+    const note = (inventory.returnDeliveryNotes || []).find(item => item.id === url.pathname.split("/")[4]);
+    if (!note) return notFound(res);
+    const pdf = await returnDeliveryNotePdfBuffer(note);
+    res.writeHead(200, { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${note.rdnNo}.pdf"` });
+    res.end(pdf);
+    return;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/inventory/delivery-notes") {
     const inventory = await readInventory();
     const body = await readJson(req);
     const deliveryNote = normalizeDeliveryNote(body, inventory);
     const existingIndex = inventory.deliveryNotes.findIndex(dn => dn.id === deliveryNote.id);
+    if (existingIndex >= 0 && (inventory.returnDeliveryNotes || []).some(note => note.deliveryNoteId === deliveryNote.id && note.status === "Confirmed")) {
+      return send(res, 400, { error: "This Delivery Note has a confirmed return and cannot be changed." });
+    }
     if (inventory.deliveryNotes.some(dn => dn.id !== deliveryNote.id && inventoryNorm(dn.dnNo) === inventoryNorm(deliveryNote.dnNo))) {
       return send(res, 409, { error: `Delivery Note ${deliveryNote.dnNo} already exists.` });
     }
@@ -5406,7 +5505,7 @@ async function handleApi(req, res) {
       const availabilityInventory = { ...inventory, deliveryNotes: inventory.deliveryNotes.filter(dn => dn.id !== deliveryNote.id) };
       const availability = computeInventory(availabilityInventory).stockByModel;
       const salesStore = await readSalesCrm();
-      const projectReservations = salesProjectReservationDetails(salesStore.projects || [], availabilityInventory.deliveryNotes);
+      const projectReservations = salesProjectReservationDetails(salesStore.projects || [], availabilityInventory.deliveryNotes, inventory.returnDeliveryNotes || []);
       const requestedByModel = {};
       for (const line of deliveryNote.lines) {
         const key = inventoryNorm(line.modelNo);
@@ -5436,6 +5535,7 @@ async function handleApi(req, res) {
     const deliveryNoteId = url.pathname.split("/")[4];
     const dn = inventory.deliveryNotes.find(item => item.id === deliveryNoteId);
     if (!dn) return notFound(res);
+    if ((inventory.returnDeliveryNotes || []).some(note => note.deliveryNoteId === dn.id && note.status === "Confirmed")) return send(res, 400, { error: "Cancel linked Return Delivery Notes before cancelling this Delivery Note." });
     dn.status = "Cancelled";
     await writeInventory(inventory);
     return send(res, 200, await inventoryView(inventory));
@@ -7786,6 +7886,7 @@ function normalizeDeliveryNote(body, inventory) {
     phone: body.phone || "",
     deliveryLocation: body.deliveryLocation || "",
     projectName: body.projectName || "",
+    projectNo: body.projectNo || "",
     status: body.status || "Draft",
     lines: (body.lines || []).map(line => ({
       id: line.id || id(),
@@ -7812,6 +7913,11 @@ function nextDeliveryNoFromLatest(notes, fallback) {
   const used = new Set(notes.map(note => inventoryNorm(note.dnNo)));
   while (used.has(inventoryNorm(next))) next = nextDeliveryNoFrom(next);
   return next;
+}
+
+function nextReturnDeliveryNo(notes = []) {
+  const max = notes.reduce((value, note) => Math.max(value, Number(String(note.rdnNo || "").match(/^RDN-(\d+)$/i)?.[1] || 0)), 0);
+  return `RDN-${String(max + 1).padStart(4, "0")}`;
 }
 
 function nextPoNoFrom(current) {
@@ -8059,6 +8165,13 @@ function computeInventory(inventory, projectReservations = {}) {
       });
     }
   }
+  for (const note of inventory.returnDeliveryNotes || []) {
+    if (note.status !== "Confirmed") continue;
+    for (const line of note.lines || []) {
+      if (!Number(line.usableQty || 0)) continue;
+      lots.push({ lotId: `${note.id}:${line.id}`, date: note.date, modelNo: line.modelNo, description: line.description, projectName: note.projectName, supplierDnNo: note.rdnNo, isReturn: true, receivedQty: Number(line.usableQty), deliveredQty: 0, availableQty: Number(line.usableQty) });
+    }
+  }
   lots.sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
   const movements = [];
@@ -8069,7 +8182,7 @@ function computeInventory(inventory, projectReservations = {}) {
       description: lot.description,
       projectName: lot.projectName,
       referenceNo: lot.supplierDnNo,
-      movementType: lot.isManualAdjustment ? "Manual Adjustment" : "Supplier DN Confirmed",
+      movementType: lot.isReturn ? "Return Delivery Note Confirmed" : lot.isManualAdjustment ? "Manual Adjustment" : "Supplier DN Confirmed",
       quantity: lot.receivedQty,
       availableQty: lot.availableQty
     });
@@ -8134,7 +8247,15 @@ function computeInventory(inventory, projectReservations = {}) {
   return { lots, stockByModel, movements };
 }
 
-function salesProjectReservationDetails(projects = [], deliveryNotes = []) {
+function returnEditKeepsStockAvailable(inventory, existing, nextLines) {
+  const stock = computeInventory(inventory).stockByModel;
+  const delta = new Map();
+  for (const line of existing.lines || []) { const key = inventoryNorm(line.modelNo); delta.set(key, (delta.get(key) || 0) - Number(line.usableQty || 0)); }
+  for (const line of nextLines || []) { const key = inventoryNorm(line.modelNo); delta.set(key, (delta.get(key) || 0) + Number(line.usableQty || 0)); }
+  return [...delta].every(([key, change]) => Number(stock[key]?.qty || 0) + change >= 0);
+}
+
+function salesProjectReservationDetails(projects = [], deliveryNotes = [], returnDeliveryNotes = []) {
   const details = {};
   const customerTotals = new Map();
   for (const project of projects || []) {
@@ -8176,6 +8297,16 @@ function salesProjectReservationDetails(projects = [], deliveryNotes = []) {
       issuedByProject.set(projectKey, (issuedByProject.get(projectKey) || 0) + qty);
     }
   }
+  for (const note of returnDeliveryNotes || []) {
+    if (note.status !== "Confirmed" || !note.deliveryNoteId) continue;
+    for (const line of note.lines || []) {
+      const key = inventoryNorm(line.modelNo);
+      const customerKey = `${key}\u0000${inventoryNorm(note.customerName)}`;
+      const totals = customerTotals.get(customerKey);
+      if (!totals) continue;
+      totals.issuedQty = Math.max(0, totals.issuedQty - Number(line.qty || 0));
+    }
+  }
   for (const [customerKey, totals] of customerTotals) {
     const split = customerKey.indexOf("\u0000");
     const modelKey = customerKey.slice(0, split);
@@ -8205,7 +8336,7 @@ async function inventoryView(inventory) {
   }
   catch (error) { console.error('OOL match lookup unavailable:', error.message); }
   const salesStore = await readSalesCrm();
-  const reservationDetails = salesProjectReservationDetails(salesStore.projects || [], inventory.deliveryNotes || []);
+  const reservationDetails = salesProjectReservationDetails(salesStore.projects || [], inventory.deliveryNotes || [], inventory.returnDeliveryNotes || []);
   const reservationTotals = Object.fromEntries(Object.entries(reservationDetails).map(([modelNo, entries]) => [
     modelNo, entries.reduce((sum, entry) => sum + entry.qty, 0)
   ]));
@@ -8229,6 +8360,7 @@ async function inventoryView(inventory) {
     customers: mergedInventoryCustomers(inventory.customers || [], salesStore.customers || []),
     supplierDns: inventory.supplierDns || [],
     deliveryNotes: inventory.deliveryNotes,
+    returnDeliveryNotes: inventory.returnDeliveryNotes || [],
     dashboard: {
       totalModels: stock.length,
       totalStockUnits: stock.reduce((sum, item) => sum + Number(item.qty || 0), 0),
@@ -9375,6 +9507,37 @@ function createPdfKitBuffer(draw) {
     } catch (error) {
       reject(error);
     }
+  });
+}
+
+function returnDeliveryNotePdfBuffer(note) {
+  return createPdfKitBuffer(doc => {
+    const navy = "#102a5e";
+    doc.font("Helvetica-Bold").fontSize(18).fillColor(navy).text("RETURN DELIVERY NOTE", 44, 44);
+    doc.font("Helvetica").fontSize(10).text(`RDN No: ${note.rdnNo}`, 44, 82).text(`Date: ${formatChallanDate(note.date)}`, 320, 82);
+    doc.text(`Original Delivery Note: ${note.deliveryNoteNo || "—"}`, 44, 104);
+    doc.text(`Customer: ${note.customerName || "—"}`, 44, 126);
+    doc.text(`Project: ${note.projectName || "—"}`, 44, 148);
+    doc.moveTo(44, 178).lineTo(550, 178).strokeColor("#cbdaf4").stroke();
+    const header = y => {
+      doc.rect(44, y, 506, 28).fill("#e8effb");
+      doc.font("Helvetica-Bold").fontSize(9).fillColor(navy);
+      doc.text("MODEL / DESCRIPTION", 52, y + 9, { width: 270 });
+      doc.text("RETURNED", 350, y + 9, { width: 75, align: "center" });
+      doc.text("USABLE", 445, y + 9, { width: 75, align: "center" });
+    };
+    let y = 188;
+    header(y); y += 28;
+    for (const line of note.lines || []) {
+      if (y > 735) { doc.addPage(); y = 44; header(y); y += 28; }
+      doc.font("Helvetica-Bold").fontSize(9).fillColor(navy).text(line.modelNo || "", 52, y + 7, { width: 270 });
+      doc.font("Helvetica").fontSize(8).fillColor("#526580").text(line.description || "", 52, y + 21, { width: 270 });
+      doc.fontSize(9).fillColor(navy).text(String(line.qty || 0), 350, y + 13, { width: 75, align: "center" });
+      doc.text(String(line.usableQty || 0), 445, y + 13, { width: 75, align: "center" });
+      doc.moveTo(44, y + 42).lineTo(550, y + 42).strokeColor("#e1e9f7").stroke();
+      y += 43;
+    }
+    if (note.notes) { if (y > 730) { doc.addPage(); y = 44; } doc.font("Helvetica-Bold").fontSize(9).fillColor(navy).text("Notes", 44, y + 14); doc.font("Helvetica").text(note.notes, 44, y + 30, { width: 506 }); }
   });
 }
 

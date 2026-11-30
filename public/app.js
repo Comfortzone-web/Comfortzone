@@ -30,6 +30,7 @@ let deliveryDraft = null;
 let deliverySavePending = false;
 let deliveryListPage = 1;
 let deliverySearchQuery = "";
+let returnSearchQuery = "";
 let deliveryPanelWidth = Number(localStorage.getItem("deliveryPanelWidth") || 430);
 let deliveryResize = null;
 let purchaseState = null;
@@ -2037,7 +2038,15 @@ function inventoryTopbarConfig() {
       searchId: "deliverySearchInput",
       searchValue: deliverySearchQuery,
       search: "Search delivery note...",
-      actions: `<button class="sales-primary" data-inventory-top-action="add-customer">Add Customer</button><button class="sales-primary" data-inventory-top-action="new-delivery">Create Delivery Note</button><button class="sales-primary" data-inventory-top-action="customer-list">Customer List</button>`
+      actions: `<button class="sales-primary" data-inventory-top-action="new-delivery">Create Delivery Note</button><details class="delivery-top-menu"><summary aria-label="More Delivery Note actions" title="More Delivery Note actions"><img src="/assets/maintenance-icons/ellipsis.svg" alt=""></summary><div class="delivery-top-menu-list"><button type="button" data-inventory-top-action="return-delivery">Return Delivery Notes</button><button type="button" data-inventory-top-action="customer-list">Customer List</button><button type="button" data-inventory-top-action="add-customer">Add Customer</button></div></details>`
+    },
+    returns: {
+      title: "Return Delivery Notes",
+      subtitle: "Record items returned to the warehouse.",
+      searchId: "returnSearchInput",
+      searchValue: returnSearchQuery,
+      search: "Search return notes...",
+      actions: `<button class="sales-secondary" data-inventory-top-action="delivery-list">Delivery Notes</button><button class="sales-primary" data-inventory-top-action="new-return">Create Return Delivery Note</button>`
     },
     stock: {
       title: "Stock",
@@ -8668,8 +8677,19 @@ function bindSalesTopbarActions() {
 function bindInventoryTopbarActions() {
   const topSearch = $("#viewActions [data-inventory-top-search]");
   topSearch?.addEventListener("input", handleInventoryInput);
+  const deliveryMenu = $("#viewActions .delivery-top-menu");
+  deliveryMenu?.addEventListener("focusout", event => {
+    if (!deliveryMenu.contains(event.relatedTarget)) deliveryMenu.removeAttribute("open");
+  });
+  deliveryMenu?.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      deliveryMenu.removeAttribute("open");
+      deliveryMenu.querySelector("summary")?.focus();
+    }
+  });
   document.querySelectorAll("#viewActions [data-inventory-top-action]").forEach(button => {
     button.addEventListener("click", () => {
+      button.closest(".delivery-top-menu")?.removeAttribute("open");
       const action = button.dataset.inventoryTopAction;
       if (action === "upload-dn") return uploadSupplierDn();
       if (action === "supplier-all") {
@@ -8680,6 +8700,9 @@ function bindInventoryTopbarActions() {
       if (action === "add-customer") return openCustomerModal();
       if (action === "new-delivery") return openDeliveryModal();
       if (action === "customer-list") return showInventory("customers");
+      if (action === "return-delivery") return showInventory("returns");
+      if (action === "delivery-list") return showInventory("delivery");
+      if (action === "new-return") return openReturnDeliveryModal();
       if (action === "save-stock") return openStockModelModal();
       if (action === "add-stock") return openStockModelModal("", "add");
     });
@@ -10834,6 +10857,7 @@ function renderInventory() {
   if (inventoryScreen === "supplier") content = supplierDnViewHtml();
   else if (inventoryScreen === "supplierAll") content = supplierDnAllViewHtml();
   else if (inventoryScreen === "delivery") content = deliveryNoteViewHtml();
+  else if (inventoryScreen === "returns") content = returnDeliveryNotesHtml();
   else if (inventoryScreen === "customers") content = customerListViewHtml();
   else if (inventoryScreen === "stock") content = stockViewHtml();
   else content = inventoryDashboardHtml();
@@ -11056,6 +11080,166 @@ function supplierVerificationHtml(dn) {
     </tbody></table></div>
     <div class="inventory-actions"><button class="ghost-button" id="addSupplierLineBtn">Add Row</button><button class="ghost-button" id="saveSupplierDnBtn">Save Review</button><button class="danger-button" id="cancelSupplierDnBtn">Cancel DN</button><button class="primary-button" id="confirmSupplierDnBtn">Confirm Stock In</button></div>
   `;
+}
+
+function returnDeliveryNotesHtml() {
+  const notes = inventoryState.returnDeliveryNotes || [];
+  return `<div class="inventory-card inventory-list-card return-notes-card">
+    <div class="inventory-list-heading"><h3>All Return Delivery Notes</h3><span>${notes.length} return${notes.length === 1 ? "" : "s"}</span></div>
+    <div class="return-list-scroll"><table class="inventory-table inventory-list-table return-list-table">
+      <colgroup><col class="return-col-rdn"><col class="return-col-original"><col class="return-col-customer"><col class="return-col-qty"><col class="return-col-status"><col class="return-col-action"></colgroup>
+      <thead><tr><th>RDN No.</th><th>Original DN</th><th>Customer / Project</th><th>Returned</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>${notes.map(note => `<tr><td><strong>${escapeHtml(note.rdnNo)}</strong><span class="inventory-muted delivery-list-secondary">${escapeHtml(formatInventoryDate(note.date))}</span></td><td>${escapeHtml(note.deliveryNoteNo || "—")}</td><td><strong>${escapeHtml(note.customerName || "—")}</strong><span class="inventory-muted delivery-list-secondary">${escapeHtml(note.projectName || "—")}</span></td><td>${(note.lines || []).reduce((sum, line) => sum + Number(line.qty || 0), 0)}</td><td>${statusPill(note.status)}</td><td>${rowMenu([{ label: "View", action: "view-return", id: note.id }, ...((note.status === "Draft" && (isCurrentAdmin() || note.createdById === currentUser?.id) || note.status === "Confirmed" && isCurrentAdmin()) ? [{ label: "Edit", action: "edit-return", id: note.id }] : []), { label: "Download", action: "download-return", id: note.id }, ...(note.status === "Draft" ? [{ label: "Delete", action: "delete-return", id: note.id, danger: true }] : []) ], true, "Return actions")}</td></tr>`).join("") || `<tr><td colspan="6">No Return Delivery Notes yet.</td></tr>`}</tbody>
+    </table></div>
+  </div>`;
+}
+
+function nextReturnDeliveryNoForDisplay() {
+  const highest = (inventoryState?.returnDeliveryNotes || []).reduce((max, note) =>
+    Math.max(max, Number(String(note.rdnNo || "").match(/^RDN-(\d+)$/i)?.[1] || 0)), 0);
+  return `RDN-${String(highest + 1).padStart(4, "0")}`;
+}
+
+function returnSourceOptions(selected = "") {
+  return (inventoryState.deliveryNotes || []).filter(note => ["ISSUED", "DELIVERED"].includes(norm(note.status))).map(note => `<option value="${escapeHtml(note.id)}" ${note.id === selected ? "selected" : ""}>${escapeHtml(note.dnNo)} · ${escapeHtml(note.customerName || "—")} · ${escapeHtml(note.projectName || "—")}</option>`).join("");
+}
+
+function returnStockModels() {
+  const models = new Map();
+  for (const model of [...(inventoryState.dashboard?.stock || []), ...(inventoryState.models || [])]) {
+    if (model.modelNo) models.set(norm(model.modelNo), model);
+  }
+  return [...models.values()].sort((a, b) => String(a.modelNo).localeCompare(String(b.modelNo)));
+}
+
+function returnLineRows(source, draft) {
+  const prior = (inventoryState.returnDeliveryNotes || []).filter(note => note.deliveryNoteId === source.id && note.id !== draft?.id && note.status === "Confirmed");
+  const models = new Map();
+  for (const line of source.lines || []) {
+    const key = norm(line.modelNo);
+    const item = models.get(key) || { modelNo: line.modelNo, description: line.description || "", delivered: 0 };
+    item.delivered += Number(line.qtyGoingOut || 0);
+    models.set(key, item);
+  }
+  return [...models.values()].map((item, index) => {
+    const returned = prior.flatMap(note => note.lines || []).filter(line => norm(line.modelNo) === norm(item.modelNo)).reduce((sum, line) => sum + Number(line.qty || 0), 0);
+    const remaining = Math.max(0, item.delivered - returned);
+    const saved = (draft?.lines || []).find(line => norm(line.modelNo) === norm(item.modelNo));
+    return `<tr><td><strong>${escapeHtml(item.modelNo)}</strong></td><td>${escapeHtml(item.description || "—")}</td><td title="${returned} already returned; ${remaining} available to return">${item.delivered}</td><td><input type="number" min="0" max="${remaining}" step="1" data-return-qty="${index}" data-model="${escapeHtml(item.modelNo)}" title="${remaining} remaining to return" value="${Number(saved?.qty || 0)}"></td></tr>`;
+  }).join("");
+}
+
+function returnManualLineRow(line = {}, index = 0, locked = false) {
+  const models = returnStockModels();
+  const selected = models.find(model => norm(model.modelNo) === norm(line.modelNo));
+  return `<tr><td><input type="text" data-return-model="${index}" list="returnStockModels" autocomplete="off" aria-label="Search stock model" placeholder="Type model to search" value="${escapeHtml(selected?.modelNo || line.modelNo || "")}" ${locked ? "disabled" : ""}></td><td><span data-return-description="${index}">${escapeHtml(selected?.description || line.description || "—")}</span></td><td><input type="number" min="0" step="1" data-return-qty="${index}" value="${Number(line.qty || 0)}" ${locked ? "disabled" : ""}></td><td><button type="button" class="return-remove-line" data-remove-return-line="${index}" aria-label="Remove model" ${locked ? "disabled" : ""}>×</button></td></tr>`;
+}
+
+function openReturnDeliveryModal(note = null, mode = note ? "view" : "edit") {
+  document.querySelector("[data-return-modal]")?.remove();
+  const editable = !note || mode === "edit" && (note.status === "Draft" || note.status === "Confirmed" && isCurrentAdmin());
+  const sourceId = note?.deliveryNoteId || "";
+  const modal = document.createElement("div");
+  modal.className = "modal-backdrop";
+  modal.dataset.returnModal = "true";
+  modal.dataset.returnId = note?.id || "";
+  modal.innerHTML = `<div class="modal delivery-note-modal return-delivery-modal"><div class="inventory-topbar"><div class="delivery-modal-heading"><span class="delivery-modal-title-icon"><img src="/assets/maintenance-icons/package.svg" alt=""></span><div><h2>${note ? escapeHtml(note.rdnNo) : "Create Return Delivery Note"}</h2><p class="inventory-muted">Record items received back at the warehouse.</p></div></div><button class="mini-button delivery-close-button" data-close-return aria-label="Close">×</button></div><div class="return-modal-content"><section class="delivery-section"><h3>Return Information</h3><div class="form-grid delivery-form-grid"><label>Original Delivery Note *<select id="returnSource" ${note ? "disabled" : ""}><option value="">Select Delivery Note</option>${returnSourceOptions(sourceId)}</select></label><label>Return Date *<input type="date" id="returnDate" value="${escapeHtml(note?.date || new Date().toISOString().slice(0, 10))}" ${note?.status !== "Draft" && note ? "disabled" : ""}></label></div><div id="returnSourceDetails"></div></section><section class="delivery-section"><h3>Returned Items</h3><p class="inventory-muted">Only usable units add to available warehouse stock when confirmed.</p><div class="delivery-line-scroll"><table class="inventory-table return-line-table"><thead><tr><th>Model / Description</th><th>Delivered</th><th>Previously Returned</th><th>Can Return</th><th>Returned Qty</th><th>Usable Qty</th></tr></thead><tbody id="returnLines"></tbody></table></div></section><label class="return-notes-label">Notes<textarea id="returnNotes" ${note?.status !== "Draft" && note ? "disabled" : ""}>${escapeHtml(note?.notes || "")}</textarea></label><div class="inventory-actions delivery-modal-footer">${note?.status === "Draft" ? `<button class="danger-button" data-delete-return>Delete Draft</button>` : ""}${note?.status === "Confirmed" && isCurrentAdmin() ? `<button class="danger-button" data-cancel-return>Cancel Return</button>` : ""}${!note || note.status === "Draft" ? `<button class="ghost-button" data-save-return="Draft">Save Draft</button>${isCurrentAdmin() ? `<button class="primary-button" data-save-return="Confirmed">Confirm Stock In</button>` : ""}` : ""}</div></div></div>`;
+  document.body.appendChild(modal);
+  modal.querySelector(".return-modal-content .delivery-section h3").insertAdjacentHTML("beforeend", ` <span class="return-number-label">- <strong>${escapeHtml(note?.rdnNo || nextReturnDeliveryNoForDisplay())}</strong></span>`);
+  modal.querySelector("#returnDate").disabled = !!note && (note.status !== "Draft" || !editable);
+  if (note && !editable) modal.querySelector(".delivery-modal-footer").innerHTML = "";
+  if (note?.status === "Confirmed" && editable) modal.querySelector(".delivery-modal-footer").innerHTML = '<button class="primary-button" data-save-return="Confirmed">Save Changes</button>';
+  modal.querySelector("#returnNotes").disabled = !editable;
+  modal.querySelector("#returnSource").closest("label").firstChild.textContent = "Original Delivery Note (optional)";
+  const customerNames = [...new Set([...(inventoryState.customers || []).map(customer => customer.customerName || customer.name || ""), ...(inventoryState.deliveryNotes || []).map(delivery => delivery.customerName || ""), note?.customerName || ""].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  modal.querySelector(".delivery-form-grid").insertAdjacentHTML("beforeend", `<label>Customer Name *<select id="returnCustomer"><option value="">Select customer</option>${customerNames.map(name => `<option value="${escapeHtml(name)}" ${name === note?.customerName ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></label><label>Project Name<input id="returnProject" value="${escapeHtml(note?.projectName || "")}" ${note?.status !== "Draft" && note ? "readonly" : ""}></label>`);
+  modal.querySelector(".return-line-table").insertAdjacentHTML("afterend", `<datalist id="returnStockModels">${returnStockModels().map(model => `<option value="${escapeHtml(model.modelNo)}" label="${escapeHtml(model.description || "")}"></option>`).join("")}</datalist><div class="inventory-actions delivery-add-row"><button type="button" class="ghost-button return-add-row" data-add-return-line><img src="/assets/maintenance-icons/plus.svg" alt="">Add Row</button></div>`);
+  modal.querySelector(".return-modal-content .delivery-section:nth-child(2) > p").textContent = "Returned quantities add to warehouse stock when confirmed.";
+  if (note) {
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "ghost-button";
+    download.dataset.downloadReturn = "";
+    download.textContent = "Download PDF";
+    modal.querySelector(".delivery-modal-footer").prepend(download);
+  }
+  if (note?.status === "Confirmed" && editable) {
+    const saveAsDraft = document.createElement("button");
+    saveAsDraft.type = "button";
+    saveAsDraft.className = "ghost-button";
+    saveAsDraft.dataset.saveReturn = "Draft";
+    saveAsDraft.textContent = "Save as Draft";
+    modal.querySelector(".delivery-modal-footer").prepend(saveAsDraft);
+  }
+  const updateSource = () => {
+    const source = (inventoryState.deliveryNotes || []).find(item => item.id === modal.querySelector("#returnSource")?.value);
+    const customerInput = modal.querySelector("#returnCustomer");
+    const projectInput = modal.querySelector("#returnProject");
+    if (source) { customerInput.value = source.customerName || ""; projectInput.value = source.projectName || ""; }
+    customerInput.disabled = !!source || !editable;
+    projectInput.readOnly = !!source || !editable;
+    modal.querySelector("#returnSourceDetails").innerHTML = "";
+    modal.querySelector(".return-line-table").classList.toggle("is-linked", !!source);
+    modal.querySelector(".return-line-table thead").innerHTML = source ? "<tr><th>Model</th><th>Description</th><th>Delivered</th><th>Return Qty</th></tr>" : "<tr><th>Model</th><th>Description</th><th>Returned Quantity</th><th>Action</th></tr>";
+    modal.querySelector("#returnLines").innerHTML = source ? returnLineRows(source, note) : (note?.lines?.length ? note.lines : [{}]).map((line, index) => returnManualLineRow(line, index, !editable)).join("");
+    modal.querySelector("[data-add-return-line]").hidden = !!source || !editable;
+    if (!editable) modal.querySelectorAll("#returnLines input, #returnLines select").forEach(input => input.disabled = true);
+  };
+  updateSource();
+  modal.querySelector("#returnSource").addEventListener("change", updateSource);
+  modal.addEventListener("input", event => {
+    if (event.target.dataset.returnModel === undefined) return;
+    const model = returnStockModels().find(item => norm(item.modelNo) === norm(event.target.value));
+    modal.querySelector(`[data-return-description="${event.target.dataset.returnModel}"]`).textContent = model?.description || "—";
+  });
+  modal.addEventListener("click", async event => {
+    const button = event.target.closest("button");
+    if (!button || button.disabled) return;
+    if (button.dataset.closeReturn !== undefined) { modal.remove(); return; }
+    if (button.dataset.addReturnLine !== undefined) {
+      const indexes = [...modal.querySelectorAll("[data-return-qty]")].map(input => Number(input.dataset.returnQty));
+      modal.querySelector("#returnLines").insertAdjacentHTML("beforeend", returnManualLineRow({}, Math.max(-1, ...indexes) + 1));
+      return;
+    }
+    if (button.dataset.removeReturnLine !== undefined) {
+      button.closest("tr").remove();
+      return;
+    }
+    if (button.dataset.downloadReturn !== undefined) {
+      try {
+        const blob = await api(`/api/inventory/return-delivery-notes/${encodeURIComponent(note.id)}/pdf`);
+        downloadBlob(blob, `${safeFile(note.rdnNo)}.pdf`);
+      } catch (error) { toast(error.message || "Return Delivery Note PDF download failed."); }
+      return;
+    }
+    if (button.dataset.saveReturn) {
+      const source = (inventoryState.deliveryNotes || []).find(item => item.id === modal.querySelector("#returnSource").value);
+      if (!source && !modal.querySelector("#returnCustomer").value.trim()) return alert("Select a customer.");
+      const qtyInputs = [...modal.querySelectorAll("[data-return-qty]")];
+      const lines = qtyInputs.map(input => {
+        const modelNo = input.dataset.model || modal.querySelector(`[data-return-model="${input.dataset.returnQty}"]`)?.value || "";
+        const qty = Number(input.value);
+        const previous = (note?.lines || []).find(line => norm(line.modelNo) === norm(modelNo) && Number(line.qty) === qty);
+        return { modelNo, qty, usableQty: previous ? Number(previous.usableQty) : qty };
+      }).filter(line => line.qty > 0);
+      if (!lines.length || lines.some(line => !returnStockModels().some(model => norm(model.modelNo) === norm(line.modelNo)) || !Number.isInteger(line.qty))) return alert("Select a listed stock model and enter a valid returned quantity.");
+      button.disabled = true; button.textContent = "Saving...";
+      try {
+        inventoryState = await api("/api/inventory/return-delivery-notes", { method: "POST", body: JSON.stringify({ id: note?.id || "", deliveryNoteId: source?.id || "", customerName: modal.querySelector("#returnCustomer").value.trim(), projectName: modal.querySelector("#returnProject").value.trim(), date: modal.querySelector("#returnDate").value, status: button.dataset.saveReturn, notes: modal.querySelector("#returnNotes").value, lines }) });
+        modal.remove(); renderInventory();
+      } catch (error) { button.disabled = false; button.textContent = note?.status === "Confirmed" ? button.dataset.saveReturn === "Draft" ? "Save as Draft" : "Save Changes" : button.dataset.saveReturn === "Draft" ? "Save Draft" : "Confirm Stock In"; toast(error.message); }
+      return;
+    }
+    if (button.dataset.deleteReturn !== undefined || button.dataset.cancelReturn !== undefined) {
+      const cancelling = button.dataset.cancelReturn !== undefined;
+      if (!confirm(cancelling ? "Cancel this return and reverse its stock movement?" : "Delete this return draft?")) return;
+      button.disabled = true;
+      try {
+        inventoryState = await api(`/api/inventory/return-delivery-notes/${encodeURIComponent(note.id)}${cancelling ? "/cancel" : ""}`, { method: cancelling ? "POST" : "DELETE", ...(cancelling ? { body: "{}" } : {}) });
+        modal.remove(); renderInventory();
+      } catch (error) { button.disabled = false; toast(error.message); }
+    }
+  });
 }
 
 function deliveryNoteViewHtml() {
@@ -11611,8 +11795,8 @@ async function runInventoryWrite(button, work, busyLabel = "Saving...") {
   }
 }
 
-function rowMenu(items, vertical = false) {
-  return `<div class="row-menu"><button class="menu-button inventory-menu-button${vertical ? " order-book-action-button" : ""}" data-row-menu ${vertical ? 'title="Order actions" aria-label="Order actions"' : ""}>${vertical ? '<img src="/assets/dx-icons/ellipsis-vertical.svg" alt="">' : "..."}</button><div class="row-menu-list hidden">${items.map(item => `<button class="${item.danger ? "danger" : ""}" data-menu-action="${item.action}" data-menu-id="${escapeHtml(item.id)}">${escapeHtml(item.label)}</button>`).join("")}</div></div>`;
+function rowMenu(items, vertical = false, actionLabel = "Order actions") {
+  return `<div class="row-menu"><button class="menu-button inventory-menu-button${vertical ? " order-book-action-button" : ""}" data-row-menu ${vertical ? `title="${escapeHtml(actionLabel)}" aria-label="${escapeHtml(actionLabel)}"` : ""}>${vertical ? '<img src="/assets/dx-icons/ellipsis-vertical.svg" alt="">' : "..."}</button><div class="row-menu-list hidden">${items.map(item => `<button class="${item.danger ? "danger" : ""}" data-menu-action="${item.action}" data-menu-id="${escapeHtml(item.id)}">${escapeHtml(item.label)}</button>`).join("")}</div></div>`;
 }
 
 function handleInventoryClick(event) {
@@ -11627,6 +11811,7 @@ function handleInventoryClick(event) {
     return;
   }
   if (target.dataset.menuAction) return handleInventoryMenuAction(target.dataset.menuAction, target.dataset.menuId);
+  if (target.dataset.openReturn) return openReturnDeliveryModal((inventoryState.returnDeliveryNotes || []).find(note => note.id === target.dataset.openReturn));
   if (target.dataset.goInventory) return showInventory(target.dataset.goInventory);
   if (target.dataset.stockModel) return openStockDetailsPopup(target, target.dataset.stockModel);
   if (target.dataset.stockReservationModel) return showStockReservationPopover(target, target.dataset.stockReservationModel);
@@ -12502,6 +12687,15 @@ function handleInventoryMenuAction(action, idValue) {
   }
   if (action === "cancel-delivery") return cancelDeliveryNote(idValue);
   if (action === "delete-delivery") return deleteDeliveryNote(idValue);
+  if (["view-return", "edit-return", "download-return", "delete-return"].includes(action)) {
+    const note = (inventoryState.returnDeliveryNotes || []).find(item => item.id === idValue);
+    if (!note) return;
+    if (action === "view-return") return openReturnDeliveryModal(note, "view");
+    if (action === "edit-return") return openReturnDeliveryModal(note, "edit");
+    if (action === "download-return") return api(`/api/inventory/return-delivery-notes/${encodeURIComponent(note.id)}/pdf`).then(blob => downloadBlob(blob, `${safeFile(note.rdnNo)}.pdf`)).catch(error => toast(error.message || "Return Delivery Note PDF download failed."));
+    if (note.status !== "Draft" || !confirm(`Delete draft ${note.rdnNo}?`)) return;
+    return api(`/api/inventory/return-delivery-notes/${encodeURIComponent(note.id)}`, { method: "DELETE" }).then(next => { inventoryState = next; renderInventory(); }).catch(error => toast(error.message || "Return draft could not be deleted."));
+  }
   if (action === "edit-customer") {
     const customer = inventoryState.customers.find(item => item.id === idValue);
     return openCustomerModal(customer);
@@ -12530,6 +12724,10 @@ function handleInventoryInput(event) {
     deliverySearchQuery = input.value;
     deliveryListPage = 1;
     return refreshDeliveryNoteList();
+  }
+  if (input.id === "returnSearchInput") {
+    returnSearchQuery = input.value;
+    return filterScopedTable(".return-list-table", input.value);
   }
   if (input.id === "supplierSearchInput") return filterScopedTable(".supplier-dn-table", input.value);
   if (input.id === "supplierAllSearchInput") return filterScopedTable(".supplier-dn-all-table", input.value);

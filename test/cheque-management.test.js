@@ -272,6 +272,12 @@ test('cheque numbers are unique within a company, including concurrent uploads',
   ]);
   assert.deepEqual([first.status, duplicate.status], [201, 409]);
   assert.equal((await call('POST', '/api/cheques', bob, cheque('two', 'ABC-123'))).status, 201);
+  const numeric = await call('POST', '/api/cheques', alice, cheque('one', '000262'));
+  assert.equal(numeric.status, 201);
+  const repeated = await call('POST', '/api/cheques', bob, cheque('one', '262'));
+  assert.equal(repeated.status, 409);
+  assert.equal(repeated.body.code, 'DUPLICATE_CHEQUE');
+  assert.match(repeated.body.error, /not saved/);
 });
 
 test('received cheque cannot be filed under a company other than its payee', async () => {

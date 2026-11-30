@@ -17,8 +17,14 @@
   const days = date => Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today()}T00:00:00Z`)) / 86400000);
   const unresolved = row => row.status !== 'Cancelled' && !row.legacyCleared;
   const companyName = row => state.data?.companies.find(c => c.id === row.companyId)?.name || '—';
+  const chequeNumberKey = value => {
+    const normalized = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return /^\d+$/.test(normalized) ? normalized.replace(/^0+(?=\d)/, '') : normalized;
+  };
+  const duplicateRecord = values => state.data?.records.find(row => row.id !== values.id && row.companyId === values.companyId && chequeNumberKey(row.chequeNo) && chequeNumberKey(row.chequeNo) === chequeNumberKey(values.chequeNo));
+  const duplicateMessage = record => `Cheque ${record.chequeNo} is already recorded for this company. This upload was not saved.`;
   const notesWithWords = row => { const notes = String(row.notes || '').trim(); const words = String(row.amountWords || '').trim(); return words && !notes.includes(words) ? [notes, `Amount in words: ${words}`].filter(Boolean).join('\n') : notes; };
-    const request = async (path, options) => { const response = await fetch(path, { credentials: 'same-origin', ...options }); const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.error || 'Request failed'); return body; };
+  const request = async (path, options) => { const response = await fetch(path, { credentials: 'same-origin', ...options }); const body = await response.json().catch(() => ({})); if (!response.ok) { const error = new Error(body.error || 'Request failed'); error.code = body.code; error.status = response.status; throw error; } return body; };
   const notify = message => { state.notice = message; const target = root.querySelector('.chq-register-notice'); if (target) { target.textContent = message; target.hidden = !message; } };
   const filtered = () => (state.data?.records || []).filter(row => (!state.company || row.companyId === state.company) && (!state.type || row.type === state.type) && (!state.status || row.status === state.status) && (!state.search || `${row.chequeNo} ${row.party} ${companyName(row)} ${row.bank}`.toLowerCase().includes(state.search.toLowerCase())));
   const badge = (label, kind = '') => `<span class="chq-badge ${kind || label.toLowerCase().replace(/\s+/g, '-')}">${esc(label)}</span>`;
@@ -106,7 +112,7 @@
     const pages = Math.max(1, Math.ceil(rows.length / pageSize));
     state.page = Math.min(state.page, pages);
     const shown = rows.slice((state.page - 1) * pageSize, state.page * pageSize);
-    const uploads = state.page === 1 ? state.pendingUploads.map(item => `<tr class="chq-upload-row" ${item.stage === 'Needs review' ? `data-review-upload="${esc(item.id)}"` : ''}><td><strong>${esc(item.details?.chequeNo || (item.stage === 'Processing' ? 'Processing…' : '—'))}</strong></td><td>${item.details?.chequeDate ? esc(chequeDateLabel(item.details.chequeDate)) : '—'}</td><td>${esc(state.data.companies.find(company => company.id === item.details?.companyId)?.name || '—')}</td><td>${esc(item.details?.party || item.file.name)}</td><td>${esc(item.details?.type || '—')}</td><td>${item.details?.amount ? money(item.details.amount) : '—'}</td><td>—</td><td class="chq-upload-status"><span class="chq-badge ${item.stage !== 'Processing' ? 'returned' : ''}">${esc(item.stage)}</span>${item.stage === 'Retry available' ? `<button type="button" data-retry-upload="${esc(item.id)}">Retry</button>` : item.stage === 'Needs review' ? '<button type="button">Review</button>' : ''}</td></tr>`).join('') : '';
+    const uploads = state.page === 1 ? state.pendingUploads.map(item => `<tr class="chq-upload-row" ${['Needs review', 'Duplicate'].includes(item.stage) ? `data-review-upload="${esc(item.id)}"` : ''}><td><strong>${esc(item.details?.chequeNo || (item.stage === 'Processing' ? 'Processing…' : '—'))}</strong></td><td>${item.details?.chequeDate ? esc(chequeDateLabel(item.details.chequeDate)) : '—'}</td><td>${esc(state.data.companies.find(company => company.id === item.details?.companyId)?.name || '—')}</td><td>${esc(item.details?.party || item.file.name)}</td><td>${esc(item.details?.type || '—')}</td><td>${item.details?.amount ? money(item.details.amount) : '—'}</td><td>—</td><td class="chq-upload-status"><span class="chq-badge ${item.stage === 'Duplicate' ? 'duplicate' : item.stage !== 'Processing' ? 'returned' : ''}" title="${esc(item.error || '')}">${esc(item.stage)}</span>${item.stage === 'Retry available' ? `<button type="button" data-retry-upload="${esc(item.id)}">Retry</button>` : ['Needs review', 'Duplicate'].includes(item.stage) ? '<button type="button">Review</button>' : ''}</td></tr>`).join('') : '';
     const table = `<div class="chq-table-wrap"><table class="chq-table chq-register-table"><thead><tr><th>Cheque No.</th><th>Date</th><th>Company</th><th>Party</th><th>Type</th><th>Amount</th><th>Due Days</th><th>Status</th></tr></thead><tbody>${uploads}${shown.map(r => `<tr class="${r.status === 'Today Deposit' ? 'chq-today-deposit-row' : ''}" data-open-cheque="${esc(r.id)}" tabindex="0" role="button" aria-label="View cheque ${esc(r.chequeNo)}"><td><strong>${esc(r.chequeNo)}</strong></td><td>${esc(chequeDateLabel(r.chequeDate))}</td><td>${esc(companyName(r))}</td><td>${esc(r.party)}</td><td>${badge(r.type)}</td><td class="chq-money ${r.type.toLowerCase()}">${money(r.amount)}</td><td>${esc(dueLabel(r))}</td><td>${badge(r.status)}</td></tr>`).join('') || (uploads ? '' : '<tr><td colspan="8" class="chq-empty"><span class="chq-empty-icon">' + icon("empty") + '</span>No cheques match these filters.</td></tr>')}</tbody></table></div><div class="chq-pagination"><span>${rows.length + state.pendingUploads.length} cheques</span><div><button data-page="previous" ${state.page <= 1 ? 'disabled' : ''}>Previous</button><span>${state.page} / ${pages}</span><button data-page="next" ${state.page >= pages ? 'disabled' : ''}>Next</button></div></div>`;
     return table;
   };
@@ -168,9 +174,13 @@
     const values = `<div class="chq-form-grid">${select('Company *', 'companyId', state.data.companies.map(c => [c.id, c.name]), row.companyId)}${select('Type *', 'type', state.data.isAdmin ? [['Received', 'Received'], ['Issued', 'Issued']] : [['Received', 'Received']], row.type, !fresh)}${field('Cheque No. *', 'chequeNo', row.chequeNo)}${field('Cheque Date *', 'chequeDate', row.chequeDate, 'date')}${field('Amount (AED) *', 'amount', row.amount, 'number', 'step="0.01" min="0"')}${field('Party *', 'party', row.party)}${row.type === 'Issued' ? field('Payor', 'payee', companyName(row), 'text', 'readonly') : field('Payee', 'payee', row.payee)}${field('Bank', 'bank', row.bank)}${row.type === 'Issued' ? '' : `${field('Account No.', 'bankAccount', row.bankAccount)}${field('IBAN', 'iban', row.iban)}`}<label class="chq-field chq-wide">Notes<textarea name="notes">${esc(notesWithWords(row))}</textarea></label></div>`;
     const selectedStatus = state.modal.pendingStatus || row.status;
     const statusOptions = `${selectedStatus === 'Today Deposit' ? '<option value="Today Deposit" selected hidden>Today Deposit</option>' : ''}${['Pending', 'Deposited', 'Returned', 'Cancelled'].map(s => `<option ${selectedStatus === s ? 'selected' : ''}>${s}</option>`).join('')}`;
+    const match = fresh && duplicateRecord(row);
+    const duplicateNotice = match ? duplicateMessage(match) : state.modal.duplicateMessage;
+    const footerNotice = fresh && (duplicateNotice || state.modal.reviewMessage)
+      ? `<span class="chq-modal-footer-notice ${duplicateNotice ? 'duplicate' : 'review'}" role="alert">${esc(duplicateNotice || state.modal.reviewMessage)}</span>` : '';
     const footer = state.modal.confirmDelete
       ? `<span class="chq-delete-question">Delete cheque ${esc(row.chequeNo)} permanently?${state.modal.deleteError ? `<small role="alert">${esc(state.modal.deleteError)}</small>` : ''}</span><button type="button" data-cancel-delete ${state.busy ? 'disabled' : ''}>Cancel</button><button type="button" class="chq-confirm-delete" data-confirm-delete ${state.busy ? 'disabled' : ''}>${state.busy ? 'Deleting…' : 'Delete cheque'}</button>`
-      : `${!fresh && state.data.isAdmin ? `<button type="button" class="chq-delete-button" data-delete-cheque ${state.busy ? 'disabled' : ''}>Delete</button>` : ''}${fresh ? `<div class="chq-footer-status"><span>Status</span><strong>Pending</strong></div>` : canEditRecord ? `<label class="chq-footer-status"><span>Status</span><select id="chqStatus" aria-label="Cheque status">${statusOptions}</select></label>` : `<div class="chq-footer-status"><span>Status</span><strong>${esc(row.status)}</strong></div>`}${!fresh && canEditRecord ? `<button data-edit-cheque ${editing ? 'disabled' : ''}>Edit Details</button>` : ''}${fresh || canEditRecord ? `<button class="primary-button" data-save-cheque ${state.busy || state.modal.extracting || state.modal.issuedNotAllowed ? 'disabled' : ''}>${state.busy ? 'Saving…' : fresh ? 'Confirm & Save' : 'Save'}</button>` : ''}`;
+      : `${!fresh && state.data.isAdmin ? `<button type="button" class="chq-delete-button" data-delete-cheque ${state.busy ? 'disabled' : ''}>Delete</button>` : ''}${fresh && duplicateNotice ? `<button type="button" class="chq-delete-button chq-discard-duplicate" data-discard-duplicate ${state.busy ? 'disabled' : ''} title="Discard this unsaved duplicate upload">Delete</button>` : ''}${footerNotice}${fresh ? `<div class="chq-footer-status"><span>Status</span><strong>Pending</strong></div>` : canEditRecord ? `<label class="chq-footer-status"><span>Status</span><select id="chqStatus" aria-label="Cheque status">${statusOptions}</select></label>` : `<div class="chq-footer-status"><span>Status</span><strong>${esc(row.status)}</strong></div>`}${!fresh && canEditRecord ? `<button data-edit-cheque ${editing ? 'disabled' : ''}>Edit Details</button>` : ''}${fresh || canEditRecord ? `<button class="primary-button" data-save-cheque ${state.busy || state.modal.extracting || state.modal.issuedNotAllowed ? 'disabled' : ''}>${state.busy ? 'Saving…' : fresh ? 'Confirm & Save' : 'Save'}</button>` : ''}`;
     return `<div class="chq-overlay" data-close-overlay><div class="chq-modal" role="dialog" aria-modal="true"><header><div><h2>${fresh ? 'New Cheque' : esc(row.chequeNo)}</h2><p>${fresh ? 'Choose a cheque image to extract and save automatically.' : `${esc(companyName(row))} · Uploaded by ${esc(row.uploadedByName)}`}</p></div><button data-close-modal aria-label="Close">×</button></header><div class="chq-modal-body"><div class="chq-preview">${preview}${fresh ? `<input id="chqFile" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment"><button type="button" data-extract ${state.file ? '' : 'hidden'} ${state.modal.extracting ? 'disabled' : ''}>${state.modal.extracting ? 'Extracting…' : 'Extract again'}</button><small>${state.modal.extracting ? 'Reading cheque details…' : 'Details save automatically when all required fields are clear.'}</small>` : ''}</div><div class="chq-modal-fields">${state.modal.issuedNotAllowed ? '<p role="alert" class="chq-extraction-warning">This is an issued cheque. Only Admin can upload issued cheques.</p>' : ''}${canEdit ? values : `<dl class="chq-details">${[['Company', companyName(row)], ['Type', row.type], ['Cheque No.', row.chequeNo], ['Cheque Date', row.chequeDate], ['Amount', money(row.amount)], ['Party', row.party], [row.type === 'Issued' ? 'Payor' : 'Payee', row.type === 'Issued' ? companyName(row) : row.payee], ['Bank', row.bank], ['Notes', notesWithWords(row)]].map(([a, b]) => `<div><dt>${a}</dt><dd>${esc(b || '—')}</dd></div>`).join('')}</dl>`}</div></div><footer>${footer}</footer></div></div>`;
   }
   function detectedPreviewRotation(image) {
@@ -334,6 +344,8 @@
       const companyId = found.suggestedCompanyId;
       const details = { type, companyId, chequeNo: found.chequeNo || '', chequeDate: found.chequeDate || '', amount: String(found.amount || '').replace(/[^0-9.]/g, ''), party: type === 'Issued' ? found.payee : found.drawerName, payee: type === 'Issued' ? state.data.companies.find(company => company.id === companyId)?.name || '' : found.payee || '', bank: found.bank || '', bankAccount: type === 'Issued' ? '' : found.accountNo || '', iban: type === 'Issued' ? '' : found.iban || '', notes: found.amountWords ? `Amount in words: ${found.amountWords}` : '' };
       item.details = details;
+      const existing = duplicateRecord(details);
+      if (existing) { item.stage = 'Duplicate'; item.error = duplicateMessage(existing); render(); notify(item.error); return; }
       const uncertain = new Set((found.uncertainFields || []).map(value => String(value).toLowerCase()));
       if (warning || found.companyWarning || found.numberWarning || !type || !companyId || type === 'Issued' && !state.data.isAdmin || !details.chequeNo || !/^\d{4}-\d{2}-\d{2}$/.test(details.chequeDate) || !(Number(details.amount) > 0) || !details.party || !details.payee || ['chequeno', 'chequedate', 'amount', 'drawername', 'payee'].some(field => uncertain.has(field))) {
         item.stage = retryable ? 'Retry available' : 'Needs review'; item.error = warning || found.numberWarning || found.companyWarning || 'Some required cheque details could not be confirmed.'; render(); notify(item.error); return;
@@ -342,7 +354,7 @@
       await request('/api/cheques', { method: 'POST', body });
       state.pendingUploads = state.pendingUploads.filter(upload => upload !== item);
       state.notice = ''; await refresh();
-    } catch (error) { item.stage = /fetch failed|network|timeout|connection/i.test(error.message) ? 'Retry available' : 'Needs review'; item.error = error.message; render(); notify(item.error); }
+    } catch (error) { item.stage = error.code === 'DUPLICATE_CHEQUE' ? 'Duplicate' : /fetch failed|network|timeout|connection/i.test(error.message) ? 'Retry available' : 'Needs review'; item.error = error.message; render(); notify(item.error); }
   }
   function formValues() { const container = root.querySelector('.chq-modal'); const result = {}; for (const field of container.querySelectorAll('[name]')) result[field.name] = field.value; return result; }
   async function saveCheque() {
@@ -350,6 +362,9 @@
     if (state.modal.issuedNotAllowed) return notify('Only Admin can upload issued cheques.');
     const values = state.modal.fresh || state.modal.editing ? formValues() : {};
     const original = state.modal.record;
+    const existing = state.modal.fresh && duplicateRecord(values);
+    if (existing) { state.modal.record = { ...original, ...values }; state.modal.duplicateMessage = duplicateMessage(existing); render(); notify(state.modal.duplicateMessage); return; }
+    if (state.modal.fresh) state.modal.duplicateMessage = '';
     const selectedStatus = root.querySelector('#chqStatus')?.value || original.status;
     const statusChanged = !state.modal.fresh && selectedStatus !== original.status;
     state.busy = true; state.modal.record = { ...original, ...values }; state.modal.pendingStatus = selectedStatus; render();
@@ -364,7 +379,14 @@
       }
       if (state.modal.pendingUploadId) state.pendingUploads = state.pendingUploads.filter(item => item.id !== state.modal.pendingUploadId);
       state.modal = null; state.file = null; state.notice = ''; await refresh();
-    } catch (error) { notify(error.message); } finally { state.busy = false; render(); }
+    } catch (error) {
+      if (error.code === 'DUPLICATE_CHEQUE' && state.modal?.fresh) {
+        state.modal.duplicateMessage = error.message;
+        const pending = state.pendingUploads.find(item => item.id === state.modal.pendingUploadId);
+        if (pending) { pending.stage = 'Duplicate'; pending.error = error.message; }
+      } else if (state.modal?.fresh) state.modal.reviewMessage = error.message;
+      notify(error.message);
+    } finally { state.busy = false; render(); }
   }
   async function deleteCheque() {
     if (!state.data?.isAdmin || !state.modal || state.modal.fresh || state.busy) return;
@@ -378,6 +400,14 @@
     } catch (error) {
       if (state.modal?.record.id === record.id) state.modal.deleteError = error.message;
     } finally { state.busy = false; render(); }
+  }
+  function discardDuplicateUpload() {
+    if (!state.modal?.fresh || state.busy || !(state.modal.duplicateMessage || duplicateRecord(state.modal.record))) return;
+    if (state.modal.pendingUploadId) state.pendingUploads = state.pendingUploads.filter(item => item.id !== state.modal.pendingUploadId);
+    state.modal = null;
+    state.file = null;
+    state.notice = '';
+    render();
   }
   async function extract(autoSave = false) {
     if (!state.file) return notify('Choose a cheque image or PDF first.');
@@ -409,17 +439,22 @@
         || companyConflict && values.companyId !== found.suggestedCompanyId || !found.detectedType || !found.suggestedCompanyId
         || !values.chequeNo || !/^\d{4}-\d{2}-\d{2}$/.test(values.chequeDate) || !(Number(values.amount) > 0)
         || !values.party || !values.payee || ['chequeno', 'chequedate', 'amount', 'drawername', 'payee'].some(field => uncertain.has(field));
+      const existing = duplicateRecord(values);
+      if (existing) { state.modal.duplicateMessage = duplicateMessage(existing); render(); notify(state.modal.duplicateMessage); return; }
       if (autoSave && !needsReview) return saveCheque();
       const message = state.modal.issuedNotAllowed ? 'This is an issued cheque. Only Admin can upload issued cheques.'
         : typeConflict ? 'Extracted cheque type differs from your manual choice. Verify the type before saving.'
         : found.numberWarning || (companyConflict && values.companyId !== found.suggestedCompanyId ? 'Extracted company differs from your manual choice. Verify the company before saving.' : '')
         || found.companyWarning || (!values.party ? 'Party could not be read clearly. Enter it manually.' : found.uncertainFields?.length ? `Verify uncertain fields: ${found.uncertainFields.join(', ')}` : 'Extraction complete. Verify all fields before saving.');
+      state.modal.reviewMessage = result.warning || message;
+      render();
       notify(result.warning || (autoSave ? `Review the extracted details, then select Save. ${message}` : message));
     } catch (error) { if (state.modal === activeModal) { state.modal.extracting = false; render(); notify(error.message); } }
   }
   root.addEventListener('click', async event => {
     if (event.target.matches('[data-close-overlay]')) { state.modal = null; render(); return; }
     if (event.target.closest('[data-close-modal]')) { state.modal = null; render(); return; }
+    if (event.target.closest('[data-discard-duplicate]')) return discardDuplicateUpload();
     const openId = event.target.closest('[data-open-cheque]')?.dataset.openCheque;
     if (openId) { state.modal = { fresh: false, editing: false, record: state.data.records.find(r => r.id === openId) }; render(); return; }
     if (event.target.closest('[data-delete-cheque]') && state.modal && !state.busy) {
@@ -430,7 +465,7 @@
     if (event.target.closest('[data-cancel-delete]') && state.modal && !state.busy) { state.modal.confirmDelete = false; state.modal.deleteError = ''; render(); return; }
     if (event.target.closest('[data-confirm-delete]')) return deleteCheque();
     const reviewId = event.target.closest('[data-review-upload]')?.dataset.reviewUpload;
-    if (reviewId) { const item = state.pendingUploads.find(upload => upload.id === reviewId); if (!item) return; state.file = item.file; state.modal = { fresh: true, editing: true, companyTouched: false, typeTouched: false, issuedNotAllowed: item.details?.type === 'Issued' && !state.data.isAdmin, extracting: false, pendingUploadId: item.id, record: { ...newRecord(), ...item.details } }; render(); notify(item.error || 'Review the cheque details before saving.'); return; }
+    if (reviewId) { const item = state.pendingUploads.find(upload => upload.id === reviewId); if (!item) return; state.file = item.file; state.modal = { fresh: true, editing: true, companyTouched: false, typeTouched: false, issuedNotAllowed: item.details?.type === 'Issued' && !state.data.isAdmin, extracting: false, pendingUploadId: item.id, duplicateMessage: item.stage === 'Duplicate' ? item.error : '', reviewMessage: item.stage === 'Needs review' ? item.error : '', record: { ...newRecord(), ...item.details } }; render(); notify(item.error || 'Review the cheque details before saving.'); return; }
     const previewTurn = event.target.closest('[data-preview-rotate]');
     if (previewTurn && state.modal) { state.modal.previewRotation = ((Number(state.modal.previewRotation || 0) + Number(previewTurn.dataset.previewRotate)) % 360 + 360) % 360; render(); return; }
     const retryId = event.target.closest('[data-retry-upload]')?.dataset.retryUpload;
@@ -456,6 +491,7 @@
       const values = formValues();
       if (event.target.name === 'companyId') state.modal.companyTouched = true;
       if (event.target.name === 'type') state.modal.typeTouched = true;
+      if (event.target.name === 'companyId') state.modal.duplicateMessage = '';
       if (values.type === 'Issued') { values.payee = state.data.companies.find(company => company.id === values.companyId)?.name || ''; values.bankAccount = ''; values.iban = ''; }
       else if (event.target.name === 'type') values.payee = '';
       state.modal.record = { ...state.modal.record, ...values };
