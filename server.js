@@ -63,6 +63,7 @@ const PYTHON_EXE = process.env.PYTHON_EXE || "C:\\Users\\HP\\.cache\\codex-runti
 const PDFTOPPM_EXE = process.env.PDFTOPPM_EXE || "C:\\Users\\HP\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\poppler\\Library\\bin\\pdftoppm.exe";
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_KEY = process.env.SUPABASE_KEY || "";
+const SUPABASE_CHEQUE_STORAGE_KEY = process.env.SUPABASE_CHEQUE_STORAGE_KEY || "";
 const SUPABASE_TABLE = process.env.SUPABASE_TABLE || "app_data";
 const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || "comfortzone-files";
 const DEFAULT_PURCHASE_NOTES = `1. Invoice should be attached with delivery note signed by site supervisor.
@@ -95,6 +96,9 @@ const supabase = SUPABASE_URL && SUPABASE_KEY && createClient
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } })
   : null;
 const USE_SUPABASE = !!supabase;
+const privateChequeClient = USE_SUPABASE && SUPABASE_CHEQUE_STORAGE_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_CHEQUE_STORAGE_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
+  : null;
 
 if (!USE_SUPABASE) {
   for (const dir of [DATA, PROJECTS, UPLOADS, SETTINGS_UPLOADS]) fs.mkdirSync(dir, { recursive: true });
@@ -160,8 +164,8 @@ function localReadJson(file, fallbackFactory, normalize = value => value) {
   }
 }
 
-async function readSupabaseValue(key) {
-  const { data, error } = await supabase
+async function readSupabaseValue(key, client = supabase) {
+  const { data, error } = await client
     .from(SUPABASE_TABLE)
     .select("value")
     .eq("key", key)
@@ -170,8 +174,8 @@ async function readSupabaseValue(key) {
   return data ? data.value : null;
 }
 
-async function writeSupabaseValue(key, value) {
-  const { error } = await supabase
+async function writeSupabaseValue(key, value, client = supabase) {
+  const { error } = await client
     .from(SUPABASE_TABLE)
     .upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: "key" });
   if (error) throw new Error(`Supabase write failed for ${key}: ${error.message}`);
@@ -3798,34 +3802,37 @@ async function handleProjectManagementApi(req, res, parts, url, user) {
 
 async function ensurePrivateChequeBucket() {
   if (!USE_SUPABASE) return;
-  const { data, error } = await supabase.storage.getBucket(CHEQUE_BUCKET);
+  if (!privateChequeClient) throw new Error('Cheque storage is not configured. Ask the administrator to set the server-side Supabase cheque storage key.');
+  const { data, error } = await privateChequeClient.storage.getBucket(CHEQUE_BUCKET);
   if (!error) {
     if (data.public) throw new Error('Cheque image bucket must be private');
     return;
   }
-  const { error: creationError } = await supabase.storage.createBucket(CHEQUE_BUCKET, { public: false });
+  const { error: creationError } = await privateChequeClient.storage.createBucket(CHEQUE_BUCKET, { public: false });
   if (creationError && !/already exists/i.test(creationError.message)) throw creationError;
 }
 async function savePrivateChequeUpload(scope, name, bytes, mimeType) {
   if (!USE_SUPABASE) return saveUpload(scope, name, bytes, mimeType);
   await ensurePrivateChequeBucket();
-  const { error } = await supabase.storage.from(CHEQUE_BUCKET).upload(storagePath(scope, name), bytes, { contentType: mimeType, upsert: false });
-  if (error) throw error;
+  const { error } = await privateChequeClient.storage.from(CHEQUE_BUCKET).upload(storagePath(scope, name), bytes, { contentType: mimeType, upsert: false });
+  if (error) throw new Error(`Cheque image upload failed: ${error.message}`);
 }
 async function readPrivateChequeUpload(scope, name) {
   if (!USE_SUPABASE) return readUpload(scope, name);
-  const { data, error } = await supabase.storage.from(CHEQUE_BUCKET).download(storagePath(scope, name));
-  if (error) throw error;
+  if (!privateChequeClient) throw new Error('Cheque storage is not configured. Ask the administrator to set the server-side Supabase cheque storage key.');
+  const { data, error } = await privateChequeClient.storage.from(CHEQUE_BUCKET).download(storagePath(scope, name));
+  if (error) throw new Error(`Cheque image download failed: ${error.message}`);
   return Buffer.from(await data.arrayBuffer());
 }
 async function deletePrivateChequeUpload(scope, name) {
   if (!USE_SUPABASE) return deleteUpload(scope, name);
-  const { error } = await supabase.storage.from(CHEQUE_BUCKET).remove([storagePath(scope, name)]);
+  if (!privateChequeClient) throw new Error('Cheque storage is not configured. Ask the administrator to set the server-side Supabase cheque storage key.');
+  const { error } = await privateChequeClient.storage.from(CHEQUE_BUCKET).remove([storagePath(scope, name)]);
   if (error) throw new Error(`Cheque image deletion failed: ${error.message}`);
 }
 const chequeManagementApi = createChequeManagement({
-  read: async () => USE_SUPABASE ? (await readSupabaseValue('cheques') || { records: [] }) : readStore('cheques', CHEQUES_FILE, () => ({ records: [] })),
-  write: store => USE_SUPABASE ? writeSupabaseValue('cheques', store) : writeStore('cheques', CHEQUES_FILE, store),
+  read: async () => USE_SUPABASE ? (await readSupabaseValue('cheques', privateChequeClient || supabase) || { records: [] }) : readStore('cheques', CHEQUES_FILE, () => ({ records: [] })),
+  write: store => USE_SUPABASE ? writeSupabaseValue('cheques', store, privateChequeClient || supabase) : writeStore('cheques', CHEQUES_FILE, store),
   readSettings, writeSettings, saveUpload: savePrivateChequeUpload, readUpload: readPrivateChequeUpload, deleteUpload: deletePrivateChequeUpload, send, readJson, collect, parseMultipart, callOpenAIJson
 });
 
