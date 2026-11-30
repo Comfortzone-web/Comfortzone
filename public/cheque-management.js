@@ -1,5 +1,13 @@
 (() => {
   const root = document.getElementById('chequeManagementRoot');
+  // Keep the picker outside the rerendered page so a background refresh cannot
+  // detach it while the system file dialog is open.
+  const quickFileInput = document.createElement('input');
+  quickFileInput.id = 'chqQuickFile';
+  quickFileInput.type = 'file';
+  quickFileInput.accept = 'image/jpeg,image/png,application/pdf';
+  quickFileInput.hidden = true;
+  document.body.appendChild(quickFileInput);
   const state = { data: null, user: null, company: '', type: '', status: '', search: '', view: 'list', month: '', page: 1, alertDays: 7, modal: null, file: null, busy: false, notice: '', pendingUploads: [] };
   let initialLoad = null;
   let loadedUserId = '';
@@ -161,13 +169,12 @@
   function renderInitial() {
     const waiting = '<div class="chq-initial-content"><span class="chq-upload-spinner" aria-hidden="true"></span> Updating cheque data…</div>';
     const card = title => `<section class="chq-card"><div class="chq-card-head"><h2><span class="chq-section-icon">${icon('register')}</span>${title}</h2></div>${waiting}</section>`;
-    root.innerHTML = `<div class="chq-page" aria-busy="true"><input id="chqQuickFile" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment" hidden>${String(state.user?.role || '').toLowerCase() === 'admin' ? `<div class="chq-dashboard-grid">${card('Cheque Flow Preview (AED)')}${card('Monthly Cheques Views (AED)')}${card('Cheques Payable (Out)')}${card('Cheques Receivable (In)')}</div>` : ''}<section class="chq-card chq-register-card"><div class="chq-card-head chq-register-head"><h2><span class="chq-section-icon">${icon('register')}</span>Cheque Register</h2><div class="chq-segments chq-register-types"><button disabled>All</button><button disabled>Received</button><button disabled>Issued</button></div><div class="chq-segments chq-register-view"><button disabled>List View</button><button disabled>Calendar View</button></div></div><div class="chq-table-wrap"><table class="chq-table chq-register-table"><thead><tr><th>Cheque No.</th><th>Date</th><th>Company</th><th>Party</th><th>Type</th><th>Amount</th><th>Due Days</th><th>Status</th></tr></thead><tbody><tr><td colspan="8">${waiting}</td></tr></tbody></table></div></section></div>`;
+    root.innerHTML = `<div class="chq-page" aria-busy="true">${String(state.user?.role || '').toLowerCase() === 'admin' ? `<div class="chq-dashboard-grid">${card('Cheque Flow Preview (AED)')}${card('Monthly Cheques Views (AED)')}${card('Cheques Payable (Out)')}${card('Cheques Receivable (In)')}</div>` : ''}<section class="chq-card chq-register-card"><div class="chq-card-head chq-register-head"><h2><span class="chq-section-icon">${icon('register')}</span>Cheque Register</h2><div class="chq-segments chq-register-types"><button disabled>All</button><button disabled>Received</button><button disabled>Issued</button></div><div class="chq-segments chq-register-view"><button disabled>List View</button><button disabled>Calendar View</button></div></div><div class="chq-table-wrap"><table class="chq-table chq-register-table"><thead><tr><th>Cheque No.</th><th>Date</th><th>Company</th><th>Party</th><th>Type</th><th>Amount</th><th>Due Days</th><th>Status</th></tr></thead><tbody><tr><td colspan="8">${waiting}</td></tr></tbody></table></div></section></div>`;
   }
   function render() {
     if (!state.data) { renderInitial(); return; }
     const rows = dataRows();
     root.innerHTML = `<div class="chq-page">
-      <input id="chqQuickFile" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment" hidden>
       ${state.data.isAdmin ? `<div class="chq-dashboard-grid">${chequeFlow(rows)}${monthlyChart(rows)}${directionList(rows, 'Issued')}${directionList(rows, 'Received')}</div>` : ''}
       <section class="chq-card chq-register-card">
         <div class="chq-card-head chq-register-head">
@@ -345,7 +352,7 @@
   }
   const newCheque = () => {
     if (state.data && !state.data.companies.length) { notify('Configure a company in Settings first.'); return; }
-    root.querySelector('#chqQuickFile')?.click();
+    quickFileInput.click();
   };
   async function micrEdgeGuide(file) {
     if (!/^image\/(jpeg|png)$/.test(file.type) || !window.createImageBitmap) return null;
@@ -549,18 +556,18 @@
       event.preventDefault(); event.target.click();
     }
   });
+  quickFileInput.addEventListener('change', async () => {
+    const file = quickFileInput.files?.[0];
+    quickFileInput.value = '';
+    if (!file) return;
+    const user = state.user;
+    try {
+      if (!state.data) await prefetch(user);
+      if (state.user?.id !== user?.id || !state.data) return;
+      await quickUpload(file);
+    } catch (error) { notify(error.message); }
+  });
   root.addEventListener('change', event => {
-    if (event.target.id === 'chqQuickFile') {
-      const file = event.target.files?.[0];
-      if (file) {
-        if (state.data) quickUpload(file);
-        else {
-          const user = state.user;
-          prefetch(user).then(() => { if (state.user?.id !== user?.id || !state.data) return; refreshHeader(); render(); quickUpload(file); }).catch(error => notify(error.message));
-        }
-      }
-      return;
-    }
     if (state.modal?.fresh && (event.target.name === 'companyId' || event.target.name === 'type')) {
       const values = formValues();
       if (event.target.name === 'companyId') state.modal.companyTouched = true;
