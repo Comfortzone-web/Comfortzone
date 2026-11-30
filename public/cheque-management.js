@@ -1,6 +1,8 @@
 (() => {
   const root = document.getElementById('chequeManagementRoot');
   const state = { data: null, user: null, company: '', type: '', status: '', search: '', view: 'list', month: '', page: 1, alertDays: 7, modal: null, file: null, busy: false, notice: '', pendingUploads: [] };
+  let initialLoad = null;
+  let loadedUserId = '';
   let previewFile = null;
   let previewUrl = '';
   const filePreviewUrl = file => {
@@ -141,8 +143,13 @@
     while (cells.length % 7) cells.push('<div class="chq-calendar-blank" aria-hidden="true"></div>');
     return `<div class="chq-calendar-view"><div class="chq-calendar-head"><button type="button" data-month="previous" aria-label="Previous month">‹</button><strong>${first.toLocaleDateString('en-AE', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</strong><button type="button" data-month="next" aria-label="Next month">›</button></div><div class="chq-calendar">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => `<b>${d}</b>`).join('')}${cells.join('')}</div><div id="chqCalendarDate"></div></div>`;
   };
+  function renderInitial() {
+    const waiting = '<div class="chq-initial-content"><span class="chq-upload-spinner" aria-hidden="true"></span> Updating cheque data…</div>';
+    const card = title => `<section class="chq-card"><div class="chq-card-head"><h2><span class="chq-section-icon">${icon('register')}</span>${title}</h2></div>${waiting}</section>`;
+    root.innerHTML = `<div class="chq-page" aria-busy="true"><input id="chqQuickFile" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment" hidden>${String(state.user?.role || '').toLowerCase() === 'admin' ? `<div class="chq-dashboard-grid">${card('Cheque Flow Preview (AED)')}${card('Monthly Cheques Views (AED)')}${card('Cheques Payable (Out)')}${card('Cheques Receivable (In)')}</div>` : ''}<section class="chq-card chq-register-card"><div class="chq-card-head chq-register-head"><h2><span class="chq-section-icon">${icon('register')}</span>Cheque Register</h2><div class="chq-segments chq-register-types"><button disabled>All</button><button disabled>Received</button><button disabled>Issued</button></div><div class="chq-segments chq-register-view"><button disabled>List View</button><button disabled>Calendar View</button></div></div><div class="chq-table-wrap"><table class="chq-table chq-register-table"><thead><tr><th>Cheque No.</th><th>Date</th><th>Company</th><th>Party</th><th>Type</th><th>Amount</th><th>Due Days</th><th>Status</th></tr></thead><tbody><tr><td colspan="8">${waiting}</td></tr></tbody></table></div></section></div>`;
+  }
   function render() {
-    if (!state.data) { root.innerHTML = '<div class="chq-loading">Loading cheques…</div>'; return; }
+    if (!state.data) { renderInitial(); return; }
     const rows = dataRows();
     root.innerHTML = `<div class="chq-page">
       <input id="chqQuickFile" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment" hidden>
@@ -264,9 +271,40 @@
   root.addEventListener('load', event => {
     if (event.target.matches?.('[data-cheque-preview]')) orientPreview(event.target);
   }, true);
-  const refresh = async () => { state.data = await request('/api/cheques'); refreshHeader(); render(); };
-  async function open(user) {
+  function setUser(user) {
+    if (loadedUserId !== user?.id) {
+      loadedUserId = user?.id || '';
+      state.data = null;
+      state.company = '';
+      state.pendingUploads = [];
+      state.modal = null;
+      initialLoad = null;
+    }
     state.user = user;
+  }
+  function prefetch(user) {
+    if (!user?.id) return Promise.resolve(null);
+    setUser(user);
+    if (state.data) return Promise.resolve(state.data);
+    if (initialLoad) return initialLoad;
+    const userId = loadedUserId;
+    const requestPromise = request('/api/cheques').then(data => {
+      if (loadedUserId === userId) state.data = data;
+      return data;
+    }).finally(() => { if (initialLoad === requestPromise) initialLoad = null; });
+    initialLoad = requestPromise;
+    return requestPromise;
+  }
+  const refresh = async () => {
+    const userId = loadedUserId;
+    const data = await request('/api/cheques');
+    if (loadedUserId !== userId) return;
+    state.data = data;
+    if (!document.getElementById('chequeManagementView')?.classList?.contains('hidden')) refreshHeader();
+    render();
+  };
+  async function open(user) {
+    setUser(user);
     state.lastStatusDate = today();
     if (!state.dateTimer) state.dateTimer = setInterval(() => {
       if (state.lastStatusDate === today() || document.getElementById('chequeManagementView')?.classList.contains('hidden')) return;
@@ -274,7 +312,15 @@
       refresh().catch(error => notify(error.message));
     }, 60000);
     render();
-    try { await refresh(); } catch (error) { root.innerHTML = `<div class="chq-loading">${esc(error.message)} <button id="chqRetry">Retry</button></div>`; root.querySelector('#chqRetry').onclick = () => open(user); }
+    try {
+      if (initialLoad) {
+        await initialLoad;
+        if (loadedUserId === user?.id) { refreshHeader(); render(); }
+      } else await refresh();
+    } catch (error) {
+      if (state.data) notify(error.message);
+      else { root.innerHTML = `<div class="chq-loading">${esc(error.message)} <button id="chqRetry">Retry</button></div>`; root.querySelector('#chqRetry').onclick = () => open(user); }
+    }
   }
   function updateUploadSpinner() {
     const title = document.querySelector('.topbar:has(#chqTopCompany) h1');
@@ -282,7 +328,10 @@
     title.querySelector('.chq-upload-spinner')?.remove();
     if (state.pendingUploads.some(item => item.stage === 'Processing')) title.insertAdjacentHTML('beforeend', '<span class="chq-upload-spinner" role="status" aria-label="Uploading cheque" title="Uploading cheque"></span>');
   }
-  const newCheque = () => { if (!state.data?.companies.length) { notify('Configure a company in Settings first.'); return; } root.querySelector('#chqQuickFile')?.click(); };
+  const newCheque = () => {
+    if (state.data && !state.data.companies.length) { notify('Configure a company in Settings first.'); return; }
+    root.querySelector('#chqQuickFile')?.click();
+  };
   async function micrEdgeGuide(file) {
     if (!/^image\/(jpeg|png)$/.test(file.type) || !window.createImageBitmap) return null;
     const image = await createImageBitmap(file);
@@ -486,7 +535,17 @@
     }
   });
   root.addEventListener('change', event => {
-    if (event.target.id === 'chqQuickFile') { const file = event.target.files?.[0]; if (file) quickUpload(file); return; }
+    if (event.target.id === 'chqQuickFile') {
+      const file = event.target.files?.[0];
+      if (file) {
+        if (state.data) quickUpload(file);
+        else {
+          const user = state.user;
+          prefetch(user).then(() => { if (state.user?.id !== user?.id || !state.data) return; refreshHeader(); render(); quickUpload(file); }).catch(error => notify(error.message));
+        }
+      }
+      return;
+    }
     if (state.modal?.fresh && (event.target.name === 'companyId' || event.target.name === 'type')) {
       const values = formValues();
       if (event.target.name === 'companyId') state.modal.companyTouched = true;
@@ -516,5 +575,6 @@
     const companies = [...document.querySelectorAll('#chqSettingsFields [data-company-index]')].map(group => { const get = name => group.querySelector(`[name="${name}"]`)?.value.trim() || ''; const id = group.querySelector('[data-key="id"]').value; const accounts = [...group.querySelectorAll('[data-bank-index]')].map(bankGroup => { const value = key => bankGroup.querySelector(`[name="${key}"]`)?.value.trim() || ''; return { bank: value('bank'), accountNo: value('accountNo'), iban: value('iban') }; }).filter(a => a.bank || a.accountNo || a.iban); return { id, name: get('name'), aliases: get('aliases').split(',').map(x => x.trim()).filter(Boolean), accounts }; }).filter(c => c.name);
     try { await request('/api/cheques/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ companies, staffReceivedUploads: document.getElementById('chqStaffUpload').checked }) }); alert('Cheque settings saved.'); } catch (error) { alert(error.message); }
   }
-  window.chequeManagement = { open, newCheque, settingsCard, loadSettings, saveSettings, headerControls, bindHeader };
+  function reset() { loadedUserId = ''; initialLoad = null; state.data = null; state.user = null; state.modal = null; state.pendingUploads = []; state.file = null; }
+  window.chequeManagement = { open, prefetch, reset, newCheque, settingsCard, loadSettings, saveSettings, headerControls, bindHeader };
 })();

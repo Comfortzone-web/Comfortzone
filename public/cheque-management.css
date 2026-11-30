@@ -249,3 +249,4 @@
 .chq-modal-footer-notice.duplicate{background:#fff1f2;border-color:#fecdd3;color:#b4232d}
 .chq-modal footer .chq-discard-duplicate{flex:none;margin-right:0;background:#fff1f2;color:#b4232d;border-color:#fecdd3;font-weight:700}
 @media(max-width:650px){.chq-modal-footer-notice{flex-basis:100%;margin-bottom:4px}}
+.chq-initial-content{min-height:104px;display:flex;align-items:center;justify-content:center;gap:5px;color:#667c9b;font-size:12px}.chq-register-card .chq-initial-content{min-height:84px}.chq-initial-content .chq-upload-spinner{margin:0 5px 0 0}

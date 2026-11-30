@@ -658,8 +658,10 @@ async function login(event) {
 }
 
 function warmViewData() {
-  if (isPoOnlyUser()) return;
   const run = () => {
+    if (canAccessModule("cheques")) window.chequeManagement?.prefetch?.(currentUser).catch(error => console.warn(error));
+    if (canAccessModule("inventory") && ["ADMIN", "STAFF"].includes(norm(currentUser?.role))) window.OOL?.prefetch?.(currentUser).catch(error => console.warn(error));
+    if (isPoOnlyUser()) return;
     loadSalesCrm().catch(error => console.warn(error));
     loadCosting().catch(error => console.warn(error));
     loadInventory().catch(error => console.warn(error));
@@ -696,6 +698,8 @@ async function logout() {
   orderBookSaveNotices.clear();
   window.maintenanceModule?.reset?.();
   window.projectManagement?.reset?.();
+  window.chequeManagement?.reset?.();
+  window.OOL?.reset?.();
   currentUser = null;
   salesCrmState = null;
   costingState = null;
