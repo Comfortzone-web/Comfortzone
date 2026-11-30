@@ -346,3 +346,14 @@
   .chq-register-head h2{grid-column:1/-1}
   .chq-register-head .chq-segments button{padding:8px 6px;font-size:10px}
 }
+
+@media (max-width:600px){
+  .chq-record-modal .chq-details>div:last-child{grid-column:1/-1}
+  .chq-record-modal footer{flex-wrap:nowrap;gap:5px}
+  .chq-record-modal footer .chq-delete-button{margin-right:auto}
+  .chq-record-modal footer .chq-footer-status{width:auto;min-width:0;flex:1 1 86px;justify-content:stretch;margin:0}
+  .chq-record-modal footer .chq-footer-status>span{display:none}
+  .chq-record-modal footer .chq-footer-status select,
+  .chq-record-modal footer .chq-footer-status strong{width:100%;min-width:0;min-height:36px;padding:6px 5px;font-size:11px}
+  .chq-record-modal footer button{flex:0 0 auto;min-height:36px;padding:6px 7px;font-size:11px;white-space:nowrap}
+}
