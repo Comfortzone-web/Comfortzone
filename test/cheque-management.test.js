@@ -155,6 +155,64 @@ test('printed issuer identifies an issued cheque even when the form defaults to 
   }
 });
 
+test('long printed City Way account holder is issued even when the first reading reverses the names', async () => {
+  const api = createChequeManagement({
+    read: async () => ({ records: [] }), write: async () => {},
+    readSettings: async () => ({ chequeManagement: { companies: [{ id: 'city', name: 'City way Airconditioning LLC' }, { id: 'comfort', name: 'Comfort Zone AC Devices Tr. LLC' }] } }), writeSettings: async () => {},
+    saveUpload: async () => {}, readUpload: async () => null,
+    send: (res, status, body) => { res.status = status; res.body = body; },
+    readJson: async () => ({}), collect: async () => Buffer.from('file'),
+    parseMultipart: () => [{ name: 'file', filename: 'issued.jpg', mimeType: 'image/jpeg', body: Buffer.from('image') }],
+    callOpenAIJson: async name => name === 'cheque-name-verification'
+      ? { drawerName: 'CITY WAY AIR CONDITIONING SYSTEMS INSTALLATION CONTRACTING LLC SP', payee: 'UAE GANGSAWI METAL INDUSTRIES LLC', drawerLocation: 'Preprinted beside IBAN', payeeLocation: 'Handwritten after Pay against this Cheque to' }
+      : name === 'cheque-number-verification' ? { chequeNo: '000073' }
+        : { chequeNo: '000073', drawerName: 'UAE GANGSAWI METAL INDUSTRIES LLC', payee: 'City way Airconditioning LLC', uncertainFields: [] }
+  });
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-only';
+  try {
+    const res = {};
+    await api.route({ method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=test' } }, res, new URL('http://localhost/api/cheques/extract'), boss);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.extracted.detectedType, 'Issued');
+    assert.equal(res.body.extracted.suggestedCompanyId, 'city');
+    assert.equal(res.body.extracted.payee, 'UAE GANGSAWI METAL INDUSTRIES LLC');
+    assert.equal(res.body.extracted.accountNo, '');
+    assert.equal(res.body.extracted.iban, '');
+    assert.match(res.body.extracted.companyWarning, /readings disagree/);
+  } finally {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  }
+});
+
+test('consistent independent names allow issued extraction without a review warning', async () => {
+  const api = createChequeManagement({
+    read: async () => ({ records: [] }), write: async () => {},
+    readSettings: async () => ({ chequeManagement: { companies: [{ id: 'city', name: 'City way Airconditioning LLC' }] } }), writeSettings: async () => {},
+    saveUpload: async () => {}, readUpload: async () => null,
+    send: (res, status, body) => { res.status = status; res.body = body; },
+    readJson: async () => ({}), collect: async () => Buffer.from('file'),
+    parseMultipart: () => [{ name: 'file', filename: 'issued.jpg', mimeType: 'image/jpeg', body: Buffer.from('image') }],
+    callOpenAIJson: async name => name === 'cheque-name-verification'
+      ? { drawerName: 'CITY WAY AIR CONDITIONING SYSTEMS INSTALLATION CONTRACTING LLC SP', payee: 'UAE GANGSAWI METAL INDUSTRIES LLC', drawerLocation: 'Preprinted near IBAN', payeeLocation: 'Written on payee line' }
+      : name === 'cheque-number-verification' ? { chequeNo: '000073' }
+        : { chequeNo: '000073', drawerName: 'CITY WAY AIR CONDITIONING SYSTEMS INSTALLATION CONTRACTING LLC SP', payee: 'UAE GANGSAWI METAL INDUSTRIES LLC', uncertainFields: [] }
+  });
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-only';
+  try {
+    const res = {};
+    await api.route({ method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=test' } }, res, new URL('http://localhost/api/cheques/extract'), boss);
+    assert.equal(res.body.extracted.detectedType, 'Issued');
+    assert.equal(res.body.extracted.suggestedCompanyId, 'city');
+    assert.equal(res.body.extracted.companyWarning, undefined);
+  } finally {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  }
+});
+
 test('independent MICR check restores a missing final digit and matches the received payee', async () => {
   const api = createChequeManagement({
     read: async () => ({ records: [] }), write: async () => {},
@@ -321,6 +379,21 @@ test('issued cheque payor is the selected company and recipient remains Party', 
   const edited = await call('PATCH', `/api/cheques/${created.body.record.id}`, boss, { companyId: 'two', payee: 'Company Two' });
   assert.equal(edited.status, 200);
   assert.equal(edited.body.record.payee, 'Company Two');
+});
+
+test('Admin can correct an existing cheque from Received to Issued', async () => {
+  const { call } = fixture();
+  const created = await call('POST', '/api/cheques', boss, { ...cheque('one', 'CORRECT-1'), party: 'External recipient', payee: 'Company One', bankAccount: '123', iban: 'AE123' });
+  assert.equal(created.status, 201);
+  const id = created.body.record.id;
+  assert.equal((await call('PATCH', `/api/cheques/${id}`, alice, { type: 'Issued' })).status, 403);
+  const corrected = await call('PATCH', `/api/cheques/${id}`, boss, { type: 'Issued', party: 'External recipient' });
+  assert.equal(corrected.status, 200);
+  assert.equal(corrected.body.record.type, 'Issued');
+  assert.equal(corrected.body.record.payee, 'Company One');
+  assert.equal(corrected.body.record.bankAccount, '');
+  assert.equal(corrected.body.record.iban, '');
+  assert.ok(corrected.body.record.history.at(-1).fields.includes('type'));
 });
 
 test('an owner or Admin can change status and every change has an audit entry', async () => {

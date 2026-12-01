@@ -204,7 +204,7 @@
     const assigneeId = state.modal.pendingAssigneeId || row.assignedToId || row.uploadedById || state.user?.id || '';
     const assigneeName = state.data.loginUsers?.find(login => login.id === assigneeId)?.name || row.assignedToName || row.uploadedByName || state.user?.name || '—';
     const assignee = state.data.isAdmin ? `<div class="chq-preview-assignee"><select id="chqAssignedTo" name="assignedToId" aria-label="Assigned login">${(state.data.loginUsers || []).map(login => `<option value="${esc(login.id)}" ${login.id === assigneeId ? 'selected' : ''}>${esc(login.name)}</option>`).join('')}</select></div>` : `<div class="chq-preview-assignee"><strong>${esc(assigneeName)}</strong></div>`;
-    const values = `<div class="chq-form-grid">${select('Company *', 'companyId', state.data.companies.map(c => [c.id, c.name]), row.companyId)}${select('Type *', 'type', state.data.isAdmin ? [['Received', 'Received'], ['Issued', 'Issued']] : [['Received', 'Received']], row.type, !fresh)}${field('Cheque No. *', 'chequeNo', row.chequeNo)}${field('Cheque Date *', 'chequeDate', row.chequeDate, 'date')}${field('Amount (AED) *', 'amount', row.amount, 'number', 'step="0.01" min="0"')}${field('Party *', 'party', row.party)}${row.type === 'Issued' ? field('Payor', 'payee', companyName(row), 'text', 'readonly') : field('Payee', 'payee', row.payee)}${field('Bank', 'bank', row.bank)}${row.type === 'Issued' ? '' : `${field('Account No.', 'bankAccount', row.bankAccount)}${field('IBAN', 'iban', row.iban)}`}<label class="chq-field chq-wide">Notes<textarea name="notes">${esc(notesWithWords(row))}</textarea></label></div>`;
+    const values = `<div class="chq-form-grid">${select('Company *', 'companyId', state.data.companies.map(c => [c.id, c.name]), row.companyId)}${select('Type *', 'type', state.data.isAdmin ? [['Received', 'Received'], ['Issued', 'Issued']] : [['Received', 'Received']], row.type, !state.data.isAdmin && !fresh)}${field('Cheque No. *', 'chequeNo', row.chequeNo)}${field('Cheque Date *', 'chequeDate', row.chequeDate, 'date')}${field('Amount (AED) *', 'amount', row.amount, 'number', 'step="0.01" min="0"')}${field('Party *', 'party', row.party)}${row.type === 'Issued' ? field('Payor', 'payee', companyName(row), 'text', 'readonly') : field('Payee', 'payee', row.payee)}${field('Bank', 'bank', row.bank)}${row.type === 'Issued' ? '' : `${field('Account No.', 'bankAccount', row.bankAccount)}${field('IBAN', 'iban', row.iban)}`}<label class="chq-field chq-wide">Notes<textarea name="notes">${esc(notesWithWords(row))}</textarea></label></div>`;
     const selectedStatus = state.modal.pendingStatus || row.status;
     const statusOptions = `${selectedStatus === 'Today Deposit' ? '<option value="Today Deposit" selected hidden>Today Deposit</option>' : ''}${['Pending', 'Deposited', 'Returned', 'Cancelled'].map(s => `<option ${selectedStatus === s ? 'selected' : ''}>${s}</option>`).join('')}`;
     const match = fresh && duplicateRecord(row);
@@ -575,13 +575,13 @@
   });
   root.addEventListener('change', event => {
     if (event.target.id === 'chqAssignedTo' && state.modal) { state.modal.pendingAssigneeId = event.target.value; return; }
-    if (state.modal?.fresh && (event.target.name === 'companyId' || event.target.name === 'type')) {
+    if (state.modal && (state.modal.fresh || state.modal.editing && state.data.isAdmin) && (event.target.name === 'companyId' || event.target.name === 'type')) {
       const values = formValues();
       if (event.target.name === 'companyId') state.modal.companyTouched = true;
       if (event.target.name === 'type') state.modal.typeTouched = true;
       if (event.target.name === 'companyId') state.modal.duplicateMessage = '';
       if (values.type === 'Issued') { values.payee = state.data.companies.find(company => company.id === values.companyId)?.name || ''; values.bankAccount = ''; values.iban = ''; }
-      else if (event.target.name === 'type') values.payee = '';
+      else if (event.target.name === 'type') values.payee = state.data.companies.find(company => company.id === values.companyId)?.name || '';
       state.modal.record = { ...state.modal.record, ...values };
       render();
       return;

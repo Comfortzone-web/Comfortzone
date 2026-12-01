@@ -22,9 +22,20 @@ const currentStatus = (record, now = new Date()) => {
 };
 const text = value => String(value ?? '').trim();
 const companyNameKey = value => text(value).normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/LLC$/, '');
+const companyNameWords = value => text(value).normalize('NFKC').toUpperCase()
+  .replace(/AIR\s*CONDITIONING/g, 'AIR CONDITIONING')
+  .replace(/A\s*\/\s*C/g, 'AC')
+  .replace(/[^A-Z0-9]+/g, ' ')
+  .trim().split(/\s+/).filter(word => word && !['LLC', 'L L C', 'SP'].includes(word));
+const sameCompanyName = (configured, printed) => {
+  if (companyNameKey(configured) === companyNameKey(printed)) return true;
+  const expected = companyNameWords(configured);
+  const actual = companyNameWords(printed);
+  // A longer printed legal name may extend the shorter name used in settings.
+  return expected.length >= 3 && expected.every((word, index) => actual[index] === word);
+};
 const companyMatches = (companies, name) => {
-  const key = companyNameKey(name);
-  return key ? companies.filter(company => [company.name, ...(company.aliases || [])].some(alias => companyNameKey(alias) === key)) : [];
+  return text(name) ? companies.filter(company => [company.name, ...(company.aliases || [])].some(alias => sameCompanyName(alias, name))) : [];
 };
 const admin = user => String(user?.role).toLowerCase() === 'admin';
 const staff = user => String(user?.role).toLowerCase() === 'staff';
@@ -97,8 +108,27 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
         const edgeGuide = parts.find(part => part.name === 'micrGuide' && part.mimeType === 'image/jpeg' && part.body.length <= 3 * 1024 * 1024);
         const guideMedia = edgeGuide ? { type: 'input_image', image_url: `data:image/jpeg;base64,${edgeGuide.body.toString('base64')}`, detail: 'high' } : null;
         const fields = ['chequeNo', 'chequeDate', 'amount', 'amountWords', 'bank', 'drawerName', 'payee', 'accountNo', 'iban', 'type', 'companyName', 'uncertainFields'];
-        const output = await callOpenAIJson('cheque-extraction', { type: 'object', properties: Object.fromEntries(fields.map(key => [key, key === 'uncertainFields' ? { type: 'array', items: { type: 'string' } } : { type: 'string' }])), required: fields, additionalProperties: false }, [{ type: 'input_text', text: 'Read the cheque image carefully, including sideways or rotated images. Find chequeNo in the printed MICR line at the bottom edge of the physical cheque (this may appear at the side of a rotated photo). It is commonly the first short number group; distinguish it from the longer account and routing numbers. Prefer a clearly labeled Cheque No. elsewhere if present. Preserve every leading zero exactly. If the number cannot be read reliably, return an empty chequeNo and mark it uncertain; never use an account number as chequeNo. Return drawerName as the legal name of the person or company that ISSUED the cheque. On UAE cheques this name is often printed beside the IBAN/account details near an edge of the cheque; inspect the entire image, including small vertical or sideways print. Return payee separately: the handwritten or printed name after "Pay against this Cheque to". Never substitute payee for drawerName or assume the payee is the issuer. For a Received cheque the Party is the drawerName; for an Issued cheque the Party is the payee. Do not infer type solely from the image if unclear. chequeDate is the single date written on the cheque, formatted YYYY-MM-DD. Preserve visible legal-name spelling and suffixes such as LLC. If any name is unreadable, leave it blank and include its field in uncertainFields; never guess. companyName is only the internal ERP company if identifiable. For accountNo, return a value ONLY when a separate account number is explicitly printed beneath the IBAN area on the cheque. Otherwise return an empty string. Never derive accountNo from the IBAN, MICR line, or cheque number. Extract only visible details.' }, media]);
+        const output = await callOpenAIJson('cheque-extraction', { type: 'object', properties: Object.fromEntries(fields.map(key => [key, key === 'uncertainFields' ? { type: 'array', items: { type: 'string' } } : { type: 'string' }])), required: fields, additionalProperties: false }, [{ type: 'input_text', text: `Read the cheque image carefully, including sideways or rotated images. Find chequeNo in the printed MICR line at the bottom edge of the physical cheque (this may appear at the side of a rotated photo). It is commonly the first short number group; distinguish it from the longer account and routing numbers. Prefer a clearly labeled Cheque No. elsewhere if present. Preserve every leading zero exactly. If the number cannot be read reliably, return an empty chequeNo and mark it uncertain; never use an account number as chequeNo. Return drawerName as the printed account holder that ISSUED the cheque. On UAE cheques this name is often printed beside the IBAN/account details near an edge of the cheque; inspect the entire image, including small vertical or sideways print. Return payee separately: the handwritten or printed recipient after "Pay against this Cheque to". Never substitute payee for drawerName or assume the payee is the issuer. If the printed account holder matches one of these ERP companies, the cheque is Issued by that company even if the handwritten payee is different: ${companies.map(company => company.name).join('; ')}. A printed legal name can be longer than the ERP company name. If the recipient matches an ERP company and the printed account holder is external, the cheque is Received. For a Received cheque the Party is the drawerName; for an Issued cheque the Party is the payee. Do not infer type solely from the image if unclear. chequeDate is the single date written on the cheque, formatted YYYY-MM-DD. Preserve visible legal-name spelling and suffixes such as LLC. If any name is unreadable, leave it blank and include its field in uncertainFields; never guess. companyName is only the internal ERP company if identifiable. For accountNo, return a value ONLY when a separate account number is explicitly printed beneath the IBAN area on the cheque. Otherwise return an empty string. Never derive accountNo from the IBAN, MICR line, or cheque number. Extract only visible details.` }, media]);
         const extracted = output || {};
+        let rolesConfirmed = false;
+        try {
+          const roles = await callOpenAIJson('cheque-name-verification', { type: 'object', properties: { drawerName: { type: 'string' }, payee: { type: 'string' }, drawerLocation: { type: 'string' }, payeeLocation: { type: 'string' } }, required: ['drawerName', 'payee', 'drawerLocation', 'payeeLocation'], additionalProperties: false }, [{ type: 'input_text', text: 'Independently identify two different names on this cheque. drawerName is ONLY the preprinted account holder near the IBAN or account number (the person or company whose bank account pays). payee is ONLY the handwritten or typed recipient after the words "Pay against this Cheque to". Return each name as printed, and describe the exact area or label where each was read in drawerLocation and payeeLocation. Inspect rotated text. Do not swap the roles, copy one name into both fields, or treat the bank name as the account holder. If a name cannot be read, return an empty string and location.' }, media]);
+          const verifiedDrawer = text(roles?.drawerName);
+          const verifiedPayee = text(roles?.payee);
+          if (verifiedDrawer && verifiedPayee && text(roles.drawerLocation) && text(roles.payeeLocation)) {
+            const originalType = companyMatches(companies, extracted.drawerName).length === 1 && companyMatches(companies, extracted.payee).length === 0 ? 'Issued'
+              : companyMatches(companies, extracted.payee).length === 1 && companyMatches(companies, extracted.drawerName).length === 0 ? 'Received' : '';
+            const verifiedType = companyMatches(companies, verifiedDrawer).length === 1 && companyMatches(companies, verifiedPayee).length === 0 ? 'Issued'
+              : companyMatches(companies, verifiedPayee).length === 1 && companyMatches(companies, verifiedDrawer).length === 0 ? 'Received' : '';
+            if (verifiedType) {
+              rolesConfirmed = true;
+              extracted.drawerName = verifiedDrawer;
+              extracted.payee = verifiedPayee;
+              extracted.uncertainFields = (extracted.uncertainFields || []).filter(field => !['drawername', 'payee'].includes(text(field).toLowerCase()));
+              if (originalType && originalType !== verifiedType) extracted.companyWarning = 'Two readings disagree on who issued this cheque. Check the printed account holder and recipient before saving.';
+            }
+          }
+        } catch { /* The initial extraction still requires review if the roles are unclear. */ }
         let numberCheck;
         try {
           numberCheck = await callOpenAIJson('cheque-number-verification', { type: 'object', properties: { chequeNo: { type: 'string' } }, required: ['chequeNo'], additionalProperties: false }, [{ type: 'input_text', text: 'Independently read ONLY the printed cheque number from the MICR line. The second image, when present, shows enlarged top, bottom, left and right edge strips from the same cheque; the vertical strips have been rotated horizontally. Find the short six-digit group before the MICR separator, including its final digit and every leading zero. Compare the edge strip with the original image. Never use the account number, routing number, date or amount. If all six digits cannot be read reliably, return an empty string.' }, media, ...(guideMedia ? [guideMedia] : [])]);
@@ -141,6 +171,7 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
           else if (matches.length > 1) extracted.companyWarning = 'More than one company matches. Choose the correct company manually.';
           if (!extracted.companyWarning) extracted.companyWarning = 'Could not confirm cheque type from the payee and printed issuer. Verify the type and company manually.';
         }
+        if (!rolesConfirmed && !extracted.companyWarning) extracted.companyWarning = 'Could not independently confirm who issued this cheque. Check the printed account holder and recipient before saving.';
         if (extracted.detectedType === 'Issued') {
           extracted.accountNo = '';
           extracted.iban = '';
@@ -234,6 +265,11 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
         if (!latest) return failure(res, 404, 'Cheque not found');
         if (!visible(latest, user) || (!admin(user) && latest.type !== 'Received')) return failure(res, 403, 'Access denied');
         const next = { ...latest };
+        if (body.type !== undefined) {
+          if (!admin(user)) return failure(res, 403, 'Only Admin can change cheque type');
+          if (!['Received', 'Issued'].includes(body.type)) return failure(res, 400, 'Invalid cheque type');
+          next.type = body.type;
+        }
         if (body.assignedToId !== undefined) {
           if (!admin(user)) return failure(res, 403, 'Only Admin can change the assigned login');
           const assignedLogin = (settings.users || []).find(login => login.id === body.assignedToId && login.active !== false);
