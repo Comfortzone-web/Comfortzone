@@ -45,7 +45,8 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
     if (configured.length) return configured.filter(company => text(company.name));
     return ['company', 'company2', 'company3'].map((key, index) => ({ id: key, name: text(settings[key]?.name), aliases: [], accounts: [] })).filter(company => company.name);
   };
-  const visible = (record, user) => admin(user) || record.uploadedById === user.id;
+  const assigneeId = record => record.assignedToId || record.uploadedById;
+  const visible = (record, user) => admin(user) || record.uploadedById === user.id || assigneeId(record) === user.id;
   const safe = (record, user) => admin(user) ? { ...record, status: currentStatus(record), legacyCleared: record.status === 'Cleared' } : { ...record, status: currentStatus(record), legacyCleared: record.status === 'Cleared', history: (record.history || []).map(entry => ({ ...entry, changes: undefined })) };
   const validDate = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date));
   const chequeNumberKey = value => {
@@ -64,7 +65,7 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
     const companies = companiesOf(settings);
     if (req.method === 'GET' && path === '/api/cheques') {
       const store = await read();
-      return send(res, 200, { records: (store.records || []).filter(record => visible(record, user)).map(record => safe(record, user)), companies: companies.map(company => ({ id: company.id, name: company.name })), config: { reminderDays: config.reminderDays, overdueReminders: config.overdueReminders, staffReceivedUploads: config.staffReceivedUploads }, isAdmin: admin(user) });
+      return send(res, 200, { records: (store.records || []).filter(record => visible(record, user)).map(record => safe(record, user)), companies: companies.map(company => ({ id: company.id, name: company.name })), loginUsers: admin(user) ? (settings.users || []).filter(login => login.active !== false).map(login => ({ id: login.id, name: login.name || login.email, role: login.role })) : [{ id: user.id, name: user.name, role: user.role }], config: { reminderDays: config.reminderDays, overdueReminders: config.overdueReminders, staffReceivedUploads: config.staffReceivedUploads }, isAdmin: admin(user) });
     }
     if (path === '/api/cheques/settings') {
       if (!admin(user)) return failure(res, 403, 'Admin access required');
@@ -178,6 +179,8 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
         if (matches.length !== 1 || matches[0].id !== body.companyId) return failure(res, 400, 'Payee does not match the selected company. Correct the payee or add its alias in Cheque Settings.');
       }
       const selectedCompany = companies.find(company => company.id === body.companyId);
+      const assignedLogin = admin(user) && body.assignedToId ? (settings.users || []).find(login => login.id === body.assignedToId && login.active !== false) : user;
+      if (!assignedLogin) return failure(res, 400, 'Select an active login for this cheque');
       if (type === 'Issued' && text(body.payee) && !companyMatches([selectedCompany], body.payee).length) return failure(res, 400, 'Payor must match the selected company.');
       if (!text(body.chequeNo) || !validDate(body.chequeDate) || !text(body.party) || !Number.isFinite(Number(body.amount)) || !(Number(body.amount) > 0)) return failure(res, 400, 'Company, cheque number, cheque date, party and amount are required');
       const store = await read();
@@ -187,7 +190,7 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
       if (file && (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.mimeType) || file.body.length > 12 * 1024 * 1024)) return failure(res, 400, 'Upload a JPG, PNG, or PDF under 12 MB');
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
-      const record = { id, companyId: body.companyId, type, chequeNo: text(body.chequeNo), chequeDate: body.chequeDate, issueDate: body.chequeDate, party: text(body.party), amount: Number(body.amount), amountWords: text(body.amountWords), bank: text(body.bank), bankAccount: type === 'Issued' ? '' : text(body.bankAccount), iban: type === 'Issued' ? '' : text(body.iban), payee: type === 'Issued' ? selectedCompany.name : text(body.payee), notes: text(body.notes), status: 'Pending', uploadedById: user.id, uploadedByName: user.name, createdAt: now, updatedAt: now, image: null, history: [{ at: now, byId: user.id, byName: user.name, action: 'Created', status: 'Pending' }] };
+      const record = { id, companyId: body.companyId, type, chequeNo: text(body.chequeNo), chequeDate: body.chequeDate, issueDate: body.chequeDate, party: text(body.party), amount: Number(body.amount), amountWords: text(body.amountWords), bank: text(body.bank), bankAccount: type === 'Issued' ? '' : text(body.bankAccount), iban: type === 'Issued' ? '' : text(body.iban), payee: type === 'Issued' ? selectedCompany.name : text(body.payee), notes: text(body.notes), status: 'Pending', uploadedById: user.id, uploadedByName: user.name, assignedToId: assignedLogin.id, assignedToName: assignedLogin.name || assignedLogin.email, createdAt: now, updatedAt: now, image: null, history: [{ at: now, byId: user.id, byName: user.name, action: 'Created', status: 'Pending' }] };
       if (file) {
         const storedName = `${id}.${file.mimeType === 'application/pdf' ? 'pdf' : file.mimeType === 'image/png' ? 'png' : 'jpg'}`;
         await saveUpload(`cheques/${id}`, storedName, file.body, file.mimeType);
@@ -231,6 +234,13 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
         if (!latest) return failure(res, 404, 'Cheque not found');
         if (!visible(latest, user) || (!admin(user) && latest.type !== 'Received')) return failure(res, 403, 'Access denied');
         const next = { ...latest };
+        if (body.assignedToId !== undefined) {
+          if (!admin(user)) return failure(res, 403, 'Only Admin can change the assigned login');
+          const assignedLogin = (settings.users || []).find(login => login.id === body.assignedToId && login.active !== false);
+          if (!assignedLogin) return failure(res, 400, 'Select an active login for this cheque');
+          next.assignedToId = assignedLogin.id;
+          next.assignedToName = assignedLogin.name || assignedLogin.email;
+        }
         for (const key of ['party', 'chequeDate', 'issueDate', 'amount', 'amountWords', 'bank', 'bankAccount', 'iban', 'payee', 'notes', 'chequeNo', 'companyId']) if (body[key] !== undefined) next[key] = key === 'amount' ? Number(body[key]) : text(body[key]);
         if (!companies.some(company => company.id === next.companyId) || !validDate(next.chequeDate) || !Number.isFinite(next.amount) || !(next.amount > 0) || !next.chequeNo || !next.party) return failure(res, 400, 'Complete all required cheque fields');
         if (next.chequeDate !== latest.chequeDate && !['Returned', 'Cancelled'].includes(latest.status)) {
@@ -251,7 +261,7 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
         }
         const existing = latestStore.records.find(item => item.id !== latest.id && uniqueKey(item) === uniqueKey(next));
         if (existing) return duplicate(res, existing);
-        const changes = [...Object.keys(body).filter(key => next[key] !== latest[key]), ...(['status', 'statusMode'].filter(key => next[key] !== latest[key]))];
+        const changes = [...Object.keys(body).filter(key => next[key] !== latest[key]), ...(['assignedToName', 'status', 'statusMode'].filter(key => next[key] !== latest[key]))];
         next.updatedAt = new Date().toISOString();
         next.history = [...latest.history, { at: next.updatedAt, byId: user.id, byName: user.name, action: 'Edited', fields: changes, changes: Object.fromEntries(changes.map(key => [key, { from: latest[key], to: next[key] }])) }];
         latestStore.records = latestStore.records.map(item => item.id === next.id ? next : item);

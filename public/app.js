@@ -809,16 +809,18 @@ function applyRoleAccess() {
 
 function applyAppSettings() {
   const company = appSettings?.company || {};
-  const brand = document.querySelector(".sidebar .brand");
-  if (!brand) return;
-  const mark = brand.querySelector(".brand-mark");
-  const title = brand.querySelector("strong");
-  const subtitle = brand.querySelector("span");
-  if (title) title.textContent = company.name || "Comfort Zone";
-  if (subtitle) subtitle.textContent = "Daikin Authorized Dealer";
-  if (mark) {
+  for (const brand of document.querySelectorAll(".sidebar .brand, .login-brand")) {
+    const mark = brand.querySelector(".brand-mark");
+    const title = brand.querySelector("strong");
+    const subtitle = brand.querySelector("span");
+    if (title) title.textContent = company.name || "Comfort Zone";
+    if (subtitle) subtitle.textContent = "Daikin Authorized Dealer";
+    if (!mark) continue;
     if (company.logoUploadId) {
-      mark.innerHTML = `<img src="/api/settings/uploads/${encodeURIComponent(company.logoUploadId)}" alt="">`;
+      const logoUrl = brand.classList.contains("login-brand")
+        ? "/api/auth/branding/logo"
+        : `/api/settings/uploads/${encodeURIComponent(company.logoUploadId)}`;
+      mark.innerHTML = `<img src="${logoUrl}" alt="">`;
       mark.classList.add("has-logo");
     } else {
       mark.textContent = initialsText(company.name || "CZ").slice(0, 2);
@@ -8557,6 +8559,7 @@ function setCanvasActionsVisible(visible) {
 
 function renderViewActions() {
   if (activeView !== 'cheques') $('#chequeManagementView')?.classList.add('hidden');
+  $('#chequeManagementBtn')?.classList.toggle('active', activeView === 'cheques');
   const actions = $("#viewActions");
   if (!actions) return;
   document.querySelector(".topbar")?.classList.toggle("purchase-shell", activeView === "purchaseOrders");

@@ -3847,6 +3847,13 @@ async function handleApi(req, res) {
     return send(res, 200, { user, settings: publicSettings(settings, user) });
   }
 
+  if (req.method === "GET" && url.pathname === "/api/auth/branding/logo") {
+    const settings = req.authSettings || await readSettings();
+    const upload = (settings.attachments || []).find(item => item.id === settings.company?.logoUploadId && item.category === "Logo");
+    if (!upload) return notFound(res);
+    return sendStoredUpload(res, upload, "settings");
+  }
+
   if (req.method === "POST" && url.pathname === "/api/auth/login") {
     const body = await readJson(req);
     const settings = await readSettings();

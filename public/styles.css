@@ -326,7 +326,32 @@ button, input, select, textarea {
 }
 
 .login-brand {
-  margin-bottom: 4px;
+  min-height: 88px;
+  margin: 0 0 8px;
+  padding: 16px;
+  border: 1px solid #dbe7f8;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #f1f7ff, #f8fbff);
+  gap: 14px;
+}
+
+.login-brand .brand-mark {
+  width: 56px;
+  height: 56px;
+  border: 1px solid #dbe7f8;
+  box-shadow: 0 2px 8px #102a5e12;
+}
+
+.login-brand strong {
+  color: #102a5e;
+  font-size: 17px;
+  line-height: 1.25;
+}
+
+.login-brand span {
+  color: #526b91;
+  font-size: 11px;
+  white-space: normal;
 }
 
 .login-message {

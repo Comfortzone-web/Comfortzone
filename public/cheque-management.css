@@ -49,7 +49,7 @@
 .chq-table td{padding:10px 14px;border-color:#e5ecf6;height:43px}
 .chq-table tbody tr:nth-child(even){background:#fafcff}
 .chq-table .chq-amount,.chq-table .chq-money{text-align:right;font-variant-numeric:tabular-nums}
-.chq-register-table th:nth-child(6){text-align:right}
+.chq-register-table th:nth-child(6){text-align:left}
 .chq-empty{height:92px!important;padding:12px!important;color:#7183a1!important;font:400 12px Inter,Arial,sans-serif!important}
 .chq-empty-icon{display:block;margin:0 auto 5px;width:30px;height:30px;color:#a5b3c7}
 .chq-empty-icon svg{width:30px;height:30px}
@@ -113,6 +113,18 @@
 .chq-preview-rotate{display:flex;justify-content:flex-end;gap:7px;margin-top:-3px}
 .chq-preview .chq-preview-rotate button{width:auto;min-height:27px;padding:4px 8px;background:#fff;color:#44618c;border:1px solid #d7e2f5;border-radius:6px;font:500 11px/1.2 Inter,Arial,sans-serif}
 .chq-preview .chq-preview-rotate button:hover{background:#eff4ff;color:#1655bc}
+.chq-preview-assignee{display:grid;justify-self:start;width:min(160px,100%);min-width:0;color:#64748b;font:600 11px Inter,Arial,sans-serif}
+.chq-preview-assignee select,.chq-preview-assignee strong{height:27px;min-height:27px;min-width:0;width:100%;display:flex;align-items:center;padding:4px 8px;border:1px solid #d7e2f5;border-radius:6px;background:#fff;color:#102a5e;font:600 11px Inter,Arial,sans-serif}
+.chq-record-modal .chq-preview{grid-template-columns:minmax(0,1fr) auto;align-items:end}
+.chq-record-modal .chq-preview>img,.chq-record-modal .chq-preview>iframe,.chq-record-modal .chq-preview-empty{grid-column:1/-1}
+.chq-record-modal .chq-preview-assignee{grid-column:1;grid-row:2}
+.chq-record-modal .chq-preview-rotate{grid-column:2;grid-row:2}
+@media(max-width:650px){
+  .chq-record-modal .chq-preview{grid-template-columns:minmax(0,1fr) auto;column-gap:6px;align-items:center}
+  .chq-record-modal .chq-preview-assignee{grid-column:1;grid-row:2;width:100%;min-width:0}
+  .chq-record-modal .chq-preview-rotate{grid-column:2;grid-row:2;gap:4px;margin-top:0;white-space:nowrap}
+  .chq-record-modal .chq-preview-rotate button{height:27px;min-height:27px;padding:3px 5px;font-size:10px}
+}
 .chq-upload-status{white-space:nowrap}
 .chq-upload-status button{margin-left:7px}
 .chq-register-table tr[role="button"]:focus-visible{outline:2px solid #2563eb;outline-offset:-2px;background:#eef5ff}
@@ -234,13 +246,18 @@
 .chq-calendar-view button:focus-visible{outline:2px solid #0866e8;outline-offset:2px}
 .chq-flow-scroll{overflow-x:hidden;overflow-y:auto}
 .chq-flow-table{width:100%;min-width:0;table-layout:fixed}
-.chq-flow-table th:first-child{width:22%}
-.chq-flow-table th:nth-child(2){width:28%}
-.chq-flow-table th:nth-child(n+3){width:16.666%}
+.chq-flow-table th:first-child{width:17%}
+.chq-flow-table th:nth-child(2){width:38%}
+.chq-flow-table th:nth-child(n+3){width:15%}
 .chq-flow-table th,.chq-flow-table td{padding-left:5px;padding-right:5px;overflow:hidden}
 .chq-flow-table th:nth-child(n+3),.chq-flow-table td:nth-child(n+3){text-align:center}
+.chq-flow-table tbody td{height:32px;padding-top:4px;padding-bottom:4px}
+.chq-flow-table tfoot td{height:36px;padding-top:5px;padding-bottom:5px}
+.chq-flow-table td:first-child{white-space:nowrap}
+.chq-flow-table td:nth-child(n+3){white-space:nowrap;padding-left:7px;padding-right:7px}
 .chq-flow-table td.chq-money{font-size:10px;letter-spacing:-.02em}
 .chq-flow-table tfoot td:first-child{text-align:left}
+.chq-flow-table tfoot td:nth-child(n+2){text-align:center}
 @media(max-width:650px){.chq-flow-table{min-width:0}.chq-flow-table th,.chq-flow-table td{padding-left:3px;padding-right:3px;font-size:9px}.chq-flow-table td.chq-money{font-size:9px}}
 .chq-badge.duplicate{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5}
 .chq-register-table tbody tr.chq-upload-row:has(.chq-badge.duplicate){background:#fff1f2!important;color:#881f2b}
@@ -357,3 +374,15 @@
   .chq-record-modal footer .chq-footer-status strong{width:100%;min-width:0;min-height:36px;padding:6px 5px;font-size:11px}
   .chq-record-modal footer button{flex:0 0 auto;min-height:36px;padding:6px 7px;font-size:11px;white-space:nowrap}
 }
+
+.chq-register-table{table-layout:fixed}
+.chq-register-table th,.chq-register-table td{min-width:0;overflow:hidden}
+.chq-register-table .chq-register-date{white-space:nowrap;font-weight:650;font-variant-numeric:tabular-nums}
+.chq-register-table .chq-register-date small{display:block;margin-top:3px;color:#647b9f;font-size:11px;font-weight:500}
+.chq-register-table .chq-register-company{display:block;max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chq-register-table .chq-register-party{white-space:nowrap;text-overflow:ellipsis}
+.chq-register-table th:nth-child(4),.chq-register-table td.chq-register-type,
+.chq-register-table th:nth-child(5),.chq-register-table td.chq-register-amount{text-align:center}
+.chq-register-table .chq-register-type .chq-badge.received{background:#d9f2e7;color:#08765a}
+.chq-register-table th:first-child,.chq-register-table td.chq-register-date{text-align:center}
+.chq-register-table th:nth-child(6),.chq-register-table td:nth-child(6){text-align:center;font-size:11px;line-height:1.35;padding-left:8px;padding-right:8px;white-space:normal}

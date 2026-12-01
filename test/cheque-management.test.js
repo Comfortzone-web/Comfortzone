@@ -44,7 +44,7 @@ test('editing a deposited cheque date to today restores Today Deposit', async ()
 function fixture() {
   let store = { records: [] };
   const deletedUploads = [];
-  let settings = { chequeManagement: { companies: [{ id: 'one', name: 'Company One' }, { id: 'two', name: 'Company Two' }], staffReceivedUploads: true } };
+  let settings = { users: [alice, bob, boss, { id: 'tech', name: 'Tech', role: 'MTS' }], chequeManagement: { companies: [{ id: 'one', name: 'Company One' }, { id: 'two', name: 'Company Two' }], staffReceivedUploads: true } };
   const api = createChequeManagement({
     read: async () => structuredClone(store),
     write: async value => { store = structuredClone(value); },
@@ -285,6 +285,25 @@ test('received cheque cannot be filed under a company other than its payee', asy
   const response = await call('POST', '/api/cheques', alice, { ...cheque('two', 'PAYEE-1'), payee: 'Company One' });
   assert.equal(response.status, 400);
   assert.match(response.body.error, /Payee does not match/);
+});
+
+test('Admin assignment gives another login access without removing the uploader', async () => {
+  const { call } = fixture();
+  const created = await call('POST', '/api/cheques', alice, cheque('one', 'ASSIGN-1'));
+  const id = created.body.record.id;
+  assert.equal(created.body.record.assignedToId, alice.id);
+  assert.equal((await call('GET', '/api/cheques', bob)).body.records.length, 0);
+  assert.equal((await call('PATCH', `/api/cheques/${id}`, alice, { assignedToId: bob.id })).status, 403);
+  const tech = { id: 'tech', name: 'Tech', role: 'MTS' };
+  const techUpload = await call('POST', '/api/cheques', tech, { ...cheque('one', 'ASSIGN-2'), assignedToId: bob.id });
+  assert.equal(techUpload.body.record.assignedToId, tech.id);
+  assert.equal((await call('PATCH', `/api/cheques/${techUpload.body.record.id}`, tech, { assignedToId: bob.id })).status, 403);
+  const assigned = await call('PATCH', `/api/cheques/${id}`, boss, { assignedToId: bob.id });
+  assert.equal(assigned.status, 200);
+  assert.equal(assigned.body.record.assignedToName, bob.name);
+  assert.equal((await call('GET', '/api/cheques', bob)).body.records.length, 1);
+  assert.equal((await call('GET', '/api/cheques', alice)).body.records.length, 1);
+  assert.equal((await call('PATCH', `/api/cheques/${id}`, bob, { party: 'Updated party' })).status, 200);
 });
 
 test('issued cheque payor is the selected company and recipient remains Party', async () => {
