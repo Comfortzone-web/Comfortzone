@@ -13,7 +13,7 @@ test('DX BOQ uses existing Price List and quotation persistence, VAT, idempotenc
   const port = probe.address().port; await new Promise(resolve => probe.close(resolve));
   fs.mkdirSync(path.join(directory, 'public'));
   fs.copyFileSync(path.join(root, 'public/dx-boq.js'), path.join(directory, 'public/dx-boq.js'));
-  for (const file of ['project-progress.js','maintenance-api.js','maintenance-store.js','maintenance-billing.js','sales-quotation-pdf.js','dx-schedule-pdf.js']) fs.copyFileSync(path.join(root,file),path.join(directory,file));
+  for (const file of ['project-progress.js','maintenance-api.js','maintenance-store.js','maintenance-billing.js','cheque-management.js','ool.js','sales-quotation-pdf.js','dx-schedule-pdf.js']) fs.copyFileSync(path.join(root,file),path.join(directory,file));
   fs.writeFileSync(path.join(directory,'server.js'),fs.readFileSync(path.join(root,'server.js'),'utf8').replace('const PORTS = [5175, 5176, 5177, 8085];',`const PORTS = [${port}];`));
   const child=spawn(process.execPath,['server.js'],{cwd:directory,windowsHide:true,stdio:'ignore',env:{...process.env,NODE_PATH:path.join(root,'node_modules'),SUPABASE_URL:'',SUPABASE_KEY:'',VERCEL:''}});
   t.after(()=>child.kill());
@@ -45,13 +45,15 @@ test('DX BOQ uses existing Price List and quotation persistence, VAT, idempotenc
   assert.equal(calls[0].data.savedItemId,calls[1].data.savedItemId);
   const quote=calls[1].data.quotations.find(q=>q.id===calls[1].data.savedItemId);
   assert.equal(calls[1].data.quotations.filter(q=>q.sourceDxWorkflowId===project.id).length,1);
-  assert.equal(quote.status,'Draft');assert.equal(quote.items[0].qty,2);assert.equal(quote.items[0].unitPrice,1250);
+  assert.equal(quote.status,'Draft');assert.equal(quote.paymentTerms,'CDC');assert.equal(quote.items[0].qty,2);assert.equal(quote.items[0].unitPrice,1250);
   assert.equal(quote.amount,2625);assert.equal(quote.items[0].unitCost,1000);assert.equal(quote.dxPricing.percentage,20);
   assert.equal(quote.consultant,'Consultant');assert.equal(quote.contractor,'Contractor');assert.match(quote.dxSelectionNumber,/^DX-/);
   assert.deepEqual(quote.items[0].priceItemIds,[priceItems.find(item=>item.model==='INDOOR / OUTDOOR').id]);
   quote.items[0].qty=3;
+  quote.paymentTerms='30 Days Credit';
   const update=await api('/api/sales-crm/quotations',quote);assert.equal(update.status,200);
   assert.equal(update.data.quotations.find(q=>q.id===quote.id).amount,3937.5);
+  assert.equal(update.data.quotations.find(q=>q.id===quote.id).paymentTerms,'30 Days Credit');
   const repeat=await api('/api/sales-crm/quotations',init);assert.equal(repeat.data.quotations.find(q=>q.id===quote.id).items[0].qty,3,'reopen does not overwrite edited quotation');
   quote.terms='Preserved terms';quote.notes='Preserved notes';quote.discount=50;
   await api('/api/sales-crm/quotations',quote);
@@ -62,6 +64,7 @@ test('DX BOQ uses existing Price List and quotation persistence, VAT, idempotenc
   assert.equal(modified.status,200);
   const revised=modified.data.quotations.find(q=>q.id===quote.id);
   assert.equal(revised.no,quote.no);assert.equal(revised.status,quote.status);
+  assert.equal(revised.paymentTerms,'30 Days Credit');
   assert.equal(revised.terms,'Preserved terms');assert.equal(revised.notes,'Preserved notes');assert.equal(revised.discount,50);
   assert.equal(revised.items[0].qty,4);assert.equal(revised.items[0].unitPrice,1333.33);
   assert.equal(revised.amount,5547.49);

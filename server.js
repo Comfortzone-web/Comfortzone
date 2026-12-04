@@ -4550,7 +4550,7 @@ async function handleApi(req, res) {
         location: project.details.location || '', salesperson: user.name,
         sourceDxWorkflowId: project.id, dxSelectionNumber: project.selectionNumber,
         consultant: project.details.consultant || '', contractor: project.details.contractor || '',
-        quoteType: 'DX', paymentTerms: '30 Days Credit', deliveryTime: 'To be discussed', validity: '7 Days',
+        quoteType: 'DX', paymentTerms: 'CDC', deliveryTime: 'To be discussed', validity: '7 Days',
         terms: cleanMultilineCell(body.terms || ''), notes: cleanMultilineCell(body.notes || ''),
         dxPricing: { definition: 'gross-margin', percentage: priced.margin, totalCost: priced.totals.cost, totalSelling: priced.totals.selling },
         items: priced.rows.map(row => ({ description: row.description ? `${row.model} - ${row.description}` : row.model,
@@ -4569,6 +4569,10 @@ async function handleApi(req, res) {
       if(previous&&Object.prototype.hasOwnProperty.call(rawItem,'orderBookNo')&&cleanCell(rawItem.orderBookNo)!==cleanCell(previous.orderBookNo))return send(res,403,{error:'Only Admin can change Orderbook No.'});
       if(previous&&['projectNo','projectId','no'].some(key=>Object.prototype.hasOwnProperty.call(rawItem,key)&&cleanCell(rawItem[key])!==number))return send(res,403,{error:'Only Admin can change Project No.'});
       rawItem={...rawItem,projectNo:number,projectId:number,no:number};
+    }
+    if (collection === "quotations" && !store.quotations.some(quote => quote.id === rawItem.id)
+      && !Object.prototype.hasOwnProperty.call(rawItem, "paymentTerms")) {
+      rawItem = { ...rawItem, paymentTerms: "CDC" };
     }
     const requestedQuotationNo = collection === "quotations"
       ? cleanCell(body.requestedQuotationNo || rawItem.requestedQuotationNo || rawItem.quotationNo || rawItem.no)

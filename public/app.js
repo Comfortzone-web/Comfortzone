@@ -9128,7 +9128,7 @@ function purchaseOrderListHtml() {
           <col class="po-list-col-status">
           <col class="po-list-col-action">
         </colgroup>
-        <thead><tr><th>PO No.</th><th>Supplier</th><th>Project Name</th><th>Purchase Rep</th><th>Grand Total</th><th>Status</th><th>Action</th></tr></thead>
+        <thead><tr><th>PO No. / Date</th><th>Supplier</th><th>Project Name</th><th>Purchase Rep</th><th>Grand Total</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>
           ${orders.map(order => `<tr><td><strong>${escapeHtml(order.poNo || "Draft")}</strong><br><span class="inventory-muted">${formatInventoryDate(order.poDate)}</span></td><td>${escapeHtml(order.supplierName || "-")}</td><td>${escapeHtml(order.projectName || "-")}</td><td>${escapeHtml(order.purchaseRepresentative || "-")}</td><td>${money(order.grandTotal)}</td><td>${statusPill(order.status)}</td><td>${purchaseOrderActionMenu(order)}</td></tr>`).join("") || `<tr><td colspan="7">No purchase orders saved.</td></tr>`}
         </tbody>
