@@ -94,6 +94,7 @@ test('extraction requests the lower-left drawer name separately from the payee',
     assert.match(prompt, /IBAN\/account details/);
     assert.match(prompt, /printed MICR line/);
     assert.match(prompt, /leading zero/);
+    assert.match(prompt, /DD\/MM\/YYYY/);
   } finally {
     if (previous === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previous;
@@ -233,6 +234,36 @@ test('independent MICR check restores a missing final digit and matches the rece
     assert.deepEqual(res.body.extracted.uncertainFields, []);
     assert.equal(res.body.extracted.detectedType, 'Received');
     assert.equal(res.body.extracted.suggestedCompanyId, 'comfort');
+  } finally {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  }
+});
+
+test('labeled 000090 catches a conflicting MICR read while unlabeled 000587 uses the MICR group', async () => {
+  let sample = 'labeled';
+  const api = createChequeManagement({
+    read: async () => ({ records: [] }), write: async () => {},
+    readSettings: async () => ({ chequeManagement: { companies: [{ id: 'city', name: 'City way Airconditioning LLC' }] } }), writeSettings: async () => {},
+    saveUpload: async () => {}, readUpload: async () => null,
+    send: (res, status, body) => { res.status = status; res.body = body; },
+    readJson: async () => ({}), collect: async () => Buffer.from('file'),
+    parseMultipart: () => [{ name: 'file', filename: 'blank.jpg', mimeType: 'image/jpeg', body: Buffer.from('image') }],
+    callOpenAIJson: async name => name === 'cheque-number-label-verification' ? { chequeNo: sample === 'labeled' ? '000090' : '' }
+      : name === 'cheque-number-verification' ? { chequeNo: sample === 'labeled' ? '000080' : '000587' }
+        : { chequeNo: sample === 'labeled' ? '000080' : '000587', uncertainFields: [] }
+  });
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-only';
+  try {
+    const extract = async () => { const res = {}; await api.route({ method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=test' } }, res, new URL('http://localhost/api/cheques/extract'), boss); return res.body.extracted; };
+    const labeled = await extract();
+    assert.equal(labeled.chequeNo, '000090');
+    assert.match(labeled.numberWarning, /disagree/);
+    sample = 'unlabeled';
+    const micr = await extract();
+    assert.equal(micr.chequeNo, '000587');
+    assert.equal(micr.numberWarning, undefined);
   } finally {
     if (previous === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previous;

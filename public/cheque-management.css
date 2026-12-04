@@ -384,5 +384,33 @@
 .chq-register-table th:nth-child(4),.chq-register-table td.chq-register-type,
 .chq-register-table th:nth-child(5),.chq-register-table td.chq-register-amount{text-align:center}
 .chq-register-table .chq-register-type .chq-badge.received{background:#d9f2e7;color:#08765a}
+.chq-register-table .chq-register-type .chq-badge.receivable{background:#def5e9;color:#08765a}
+.chq-register-table .chq-register-type .chq-badge.payable{background:#fde8e8;color:#b4232d}
+.chq-register-table td:last-child .chq-badge.pending{background:#fff0dc;color:#a64b00}
+.chq-register-table td:last-child .chq-badge.deposited{background:#e1edff;color:#1554b8}
+.chq-register-table th:last-child,.chq-register-table td:last-child{text-align:center}
 .chq-register-table th:first-child,.chq-register-table td.chq-register-date{text-align:center}
 .chq-register-table th:nth-child(6),.chq-register-table td:nth-child(6){text-align:center;font-size:11px;line-height:1.35;padding-left:8px;padding-right:8px;white-space:normal}
+.chq-flow-table tbody tr.chq-overdue-pending-row,
+.chq-direction-card.payable .chq-direction-table tbody tr.chq-overdue-pending-row,
+.chq-direction-card.receivable .chq-direction-table tbody tr.chq-overdue-pending-row{background:#fff9dc}
+.chq-flow-table tbody tr.chq-overdue-pending-row:hover,
+.chq-flow-table tbody tr.chq-overdue-pending-row:focus-visible,
+.chq-direction-card .chq-direction-table tbody tr.chq-overdue-pending-row:hover,
+.chq-direction-card .chq-direction-table tbody tr.chq-overdue-pending-row:focus-visible{background:#fff2c2}
+@media (max-width:480px){
+  .chq-register-card .chq-table-wrap{overscroll-behavior-inline:contain}
+  .chq-register-table{min-width:950px}
+  .chq-register-table col:nth-child(1){width:14%!important}
+  .chq-register-table col:nth-child(2){width:16%!important}
+  .chq-register-table col:nth-child(3){width:23%!important}
+  .chq-register-table col:nth-child(4){width:10%!important}
+  .chq-register-table col:nth-child(5){width:14%!important}
+  .chq-register-table col:nth-child(6){width:12%!important}
+  .chq-register-table col:nth-child(7){width:11%!important}
+  .chq-register-table th,.chq-register-table td{padding:8px 6px;font-size:10px;line-height:1.3;text-align:center}
+  .chq-register-table .chq-register-company,.chq-register-table .chq-register-party{text-align:center}
+  .chq-register-table .chq-register-amount{font-size:10px;letter-spacing:-.02em;white-space:nowrap}
+  .chq-register-table td.chq-register-type .chq-badge,.chq-register-table td:last-child .chq-badge{max-width:100%;padding:3px 7px;font-size:10px}
+  .chq-register-table td:nth-child(6){font-size:10px;padding:8px 6px}
+}
