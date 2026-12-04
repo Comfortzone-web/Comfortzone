@@ -77,7 +77,9 @@ function workflowBindSalesPerson(root) {
   });
 }
 function dxButton(action, label, icon, primary = false, disabled = false) {
-  return `<button type="button" data-dx-action="${action}" class="dx-button ${primary ? 'dx-primary' : ''}" ${dxBusy || disabled ? 'disabled' : ''}>${icon ? dxIcon(icon) : ''}${label}</button>`;
+  const processing = dxQuotationOpening && action === dxQuotationAction;
+  const buttonLabel = processing ? (action === 'modify-quotation' ? 'Modifying...' : label === 'Open Quotation' ? 'Opening...' : 'Creating...') : label;
+  return `<button type="button" data-dx-action="${action}" class="dx-button ${primary ? 'dx-primary' : ''}" ${dxBusy || dxQuotationOpening || disabled ? 'disabled' : ''} ${processing ? 'data-quotation-processing aria-busy="true"' : ''}>${processing ? '<span class="workflow-quotation-spinner" aria-hidden="true"></span>' : icon ? dxIcon(icon) : ''}${buttonLabel}</button>`;
 }
 function dxSetStatus(value) {
   dxSaveStatus = value;

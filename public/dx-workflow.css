@@ -148,6 +148,18 @@ body:has(#canvasView:not(.hidden) .dx-workspace) #viewActions {
 .dx-button.dx-primary:hover { background: #0754e2; border-color: #0754e2; }
 .dx-primary .dx-icon { filter: invert(1); }
 .dx-button:disabled { opacity: .5; cursor: wait; box-shadow: none; }
+.dx-footer .dx-button[data-quotation-processing]:disabled { opacity: 1; }
+.workflow-quotation-spinner {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  border: 2px solid #bfd5fb;
+  border-top-color: #1767e8;
+  border-radius: 50%;
+  animation: po-upload-spin .75s linear infinite;
+}
+.dx-primary .workflow-quotation-spinner { border-color: #ffffff80; border-top-color: #fff; }
 .dx-button:focus-visible, .dx-workspace input:focus-visible, .dx-workspace button:focus-visible {
   outline: 2px solid #4288ff;
   outline-offset: 2px;

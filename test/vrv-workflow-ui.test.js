@@ -122,6 +122,9 @@ test('VRV quotation cannot open with missing or zero prices in either selection 
   const { project, context, run } = workflow();
   let saved = 0, opened = 0;
   context.toast = () => {};
+  context.renderVrvWorkspace = () => {};
+  context.activeView = 'canvas';
+  context.isDxWorkflow = () => false;
   context.saveProject = async () => { saved += 1; };
   context.createSalesQuotationFromWorkflow = async () => { opened += 1; };
   project.tables.costing.rows = [{ Model: 'FXMQ', Qty: 1, 'Final Price (AED)': '', 'Increased Final Price (AED)': '', 'Amount (AED)': '' }];
@@ -135,6 +138,26 @@ test('VRV quotation cannot open with missing or zero prices in either selection 
   await run("vrvAction('quotation')");
   assert.equal(saved, 1);
   assert.equal(opened, 1);
+});
+
+test('VRV quotation starts once, shows progress, and restores controls after an error', async () => {
+  const { project, context, run } = workflow();
+  project.tables.costing.rows = [{ Model: 'FXMQ', Qty: 1, 'Final Price (AED)': 100, 'Increased Final Price (AED)': 120, 'Amount (AED)': 120 }];
+  let rejectSave, saved = 0, opened = 0;
+  context.activeView = 'canvas';
+  context.isDxWorkflow = () => false;
+  context.renderVrvWorkspace = () => {};
+  context.saveProject = () => { saved += 1; return new Promise((_, reject) => { rejectSave = reject; }); };
+  context.createSalesQuotationFromWorkflow = async () => { opened += 1; };
+  const first = run("vrvAction('quotation')");
+  await run("vrvAction('quotation')");
+  assert.equal(saved, 1);
+  assert.match(run("vrvButton('quotation','Create Quotation','file-text',true)"), /Creating\.\.\.[^<]*<\/button>/);
+  assert.match(run("vrvButton('quotation','Create Quotation','file-text',true)"), /disabled.*aria-busy="true"/);
+  rejectSave(new Error('Save failed'));
+  await assert.rejects(first, /Save failed/);
+  assert.equal(opened, 0);
+  assert.doesNotMatch(run("vrvButton('quotation','Create Quotation','file-text',true)"), /disabled|Creating/);
 });
 
 test('thermal uploads show selectable files and DX-style preview controls', () => {

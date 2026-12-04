@@ -1,6 +1,7 @@
 let dxBoqPreparedId = '';
 let dxBoqLoadingId = '';
 let dxQuotationOpening = false;
+let dxQuotationAction = '';
 
 function dxBoqData() {
   const data = dxData();
@@ -126,6 +127,7 @@ async function dxCreateQuotation(modify = false) {
   const pricingErrors = DXBoq.validate(dxBoqData());
   if (pricingErrors.length) { dxBoqData().errors = pricingErrors; renderDxWorkspace(); return; }
   dxQuotationOpening = true;
+  dxQuotationAction = modify ? 'modify-quotation' : 'quotation';
   renderDxWorkspace();
   try {
     await dxSave();
@@ -144,6 +146,7 @@ async function dxCreateQuotation(modify = false) {
     editSalesQuotation(quotationId);
   } finally {
     dxQuotationOpening = false;
+    dxQuotationAction = '';
     if (activeView === 'canvas' && isDxWorkflow() && dxData().step === 3) renderDxWorkspace();
   }
 }

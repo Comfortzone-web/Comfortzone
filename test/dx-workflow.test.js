@@ -26,6 +26,15 @@ test('DX and VRV autosave begins only after project, client, or filled extractio
  project.visible=true;dxCtx.projectPersisted=true;vrvCtx.projectPersisted=true;
  assert.deepEqual(ready(),[true,true]);
 });
+test('DX quotation buttons show the active create, open, or modify action',()=>{
+ const context={dxBusy:false,dxQuotationOpening:true,dxQuotationAction:'quotation',dxIcon:()=>'<img>'};
+ const button=vm.runInNewContext('('+extract(ui,'dxButton')+')',context);
+ assert.match(button('quotation','Create Quotation','file-text',true),/disabled.*aria-busy="true".*Creating\.\.\./);
+ assert.match(button('quotation','Open Quotation','file-text',true),/Opening\.\.\./);
+ context.dxQuotationAction='modify-quotation';
+ assert.match(button('modify-quotation','Modify Quotation','refresh-cw'),/disabled.*aria-busy="true".*Modifying\.\.\./);
+ assert.doesNotMatch(button('quotation','Open Quotation','file-text',true),/aria-busy="true"/);
+});
 test('selection numbers are unique under concurrent allocation and stable on reopen',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dx-numbering-test-'));
  const create=vm.runInNewContext('('+extract(server,'createDxNumbering')+')',{fs,path});

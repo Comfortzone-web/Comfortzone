@@ -1414,7 +1414,8 @@ function refreshSupplierDnTitleSpinner() {
 }
 
 function workflowTitleHtml(title) {
-  return `${escapeHtml(title || "Workflow")} <span class="po-upload-spinner workflow-title-spinner ${workflowUploadLoading ? "" : "hidden"}" aria-label="Uploading workflow file"></span>`;
+  const busy = workflowUploadLoading || dxQuotationOpening || vrvQuotationOpening;
+  return `${escapeHtml(title || "Workflow")} <span class="po-upload-spinner workflow-title-spinner ${busy ? "" : "hidden"}" role="status" aria-label="${workflowUploadLoading ? "Uploading workflow file" : "Processing quotation"}"></span>`;
 }
 
 function setWorkflowTitle(title) {
@@ -1423,7 +1424,10 @@ function setWorkflowTitle(title) {
 
 function refreshWorkflowTitleSpinner() {
   const spinner = document.querySelector(".workflow-title-spinner");
-  if (spinner) spinner.classList.toggle("hidden", !workflowUploadLoading);
+  if (spinner) {
+    spinner.classList.toggle("hidden", !workflowUploadLoading && !dxQuotationOpening && !vrvQuotationOpening);
+    spinner.setAttribute("aria-label", workflowUploadLoading ? "Uploading workflow file" : "Processing quotation");
+  }
 }
 
 async function showSalesDesk(screen = "dashboard") {

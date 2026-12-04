@@ -1,5 +1,6 @@
 /* Four-step VRV presentation. Extraction, engineering and price calculations remain in app.js. */
 let vrvBusy = false;
+let vrvQuotationOpening = false;
 let vrvUploading = false;
 let vrvBusyAction = '';
 let vrvStatus = 'Draft — enter Project Name, Client Name, or extract thermal data';
@@ -11,7 +12,10 @@ const vrvSelectionColumns = ['System','Name','FCU','°C - (DBT/WBT)','Rq TC','Ma
 const vrvSelectionDisplayRows = rows => rows.map(row => ({System:row.system || row.System || '',Name:row.name || row.Name || '',FCU:row.fcu || row.FCU || '','°C - (DBT/WBT)':row.tmpC || row['°C - (DBT/WBT)'] || '','Rq TC':row.rqTC || row['Rq TC'] || '','Max TC':row.maxTC || row['Max TC'] || '','Rq SC':row.rqSC || row['Rq SC'] || '','Max SC':row.maxSC || row['Max SC'] || '','Air Flow Rate':row.airFlowRate || row['Air Flow Rate'] || ''}));
 const vrvDefaultCustomColumns = ['Unit Reference no.', 'Type', 'Location', 'Total Kw', 'Sensible Kw', 'Flow Rate L/s'];
 const vrvIcon = name => `<img class="dx-icon" src="/assets/dx-icons/${name}.svg" alt="">`;
-const vrvButton = (action, label, icon, primary = false, disabled = false) => `<button type="button" class="dx-button ${primary ? 'dx-primary' : ''}" data-vrv-action="${action}" ${vrvBusy || disabled ? 'disabled' : ''}>${icon ? vrvIcon(icon) : ''}${label}</button>`;
+const vrvButton = (action, label, icon, primary = false, disabled = false) => {
+  const processing = vrvQuotationOpening && action === 'quotation';
+  return `<button type="button" class="dx-button ${primary ? 'dx-primary' : ''}" data-vrv-action="${action}" ${vrvBusy || vrvQuotationOpening || disabled ? 'disabled' : ''} ${processing ? 'data-quotation-processing aria-busy="true"' : ''}>${processing ? '<span class="workflow-quotation-spinner" aria-hidden="true"></span>' : icon ? vrvIcon(icon) : ''}${processing ? 'Creating...' : label}</button>`;
+};
 const vrvCard = (title, body, actions = '', extra = '') => `<section class="dx-card ${extra}"><div class="dx-card-heading"><h2>${title}</h2><div class="dx-actions">${actions}</div></div>${body}</section>`;
 function vrvToolbarMenu(step) {
   const tableId = step === 1 ? 'thermal-table' : 'vrv-schedule';
@@ -280,6 +284,7 @@ async function vrvExtract(append) {
   }catch(error){toast(error.message||'Thermal extraction failed');}finally{vrvBusy=false;vrvBusyAction='';renderVrvWorkspace();}
 }
 async function vrvAction(action) {
+  if (vrvQuotationOpening) return;
   const data=vrvData();
   if(action==='mode-report'||action==='mode-manual'){
     const nextMode=action==='mode-manual'?'manual':'report';
@@ -353,6 +358,16 @@ async function vrvAction(action) {
   if(action==='add-row'){state.tables.costing.rows.push({Model:'',Qty:1,'Final Price (AED)':'','Increased Final Price (AED)':'','Amount (AED)':''});vrvReprice();vrvDirty();renderVrvWorkspace();return;}
   if(action==='quotation'){
     if(vrvBoqPricingError())return toast('Enter a positive Unit Price and ensure every Line Total is above AED 0.00 before creating the quotation.');
-    await saveProject({manual:true});return createSalesQuotationFromWorkflow();
+    const project = state;
+    vrvQuotationOpening = true;
+    renderVrvWorkspace();
+    try {
+      await saveProject({manual:true});
+      await createSalesQuotationFromWorkflow();
+    } finally {
+      vrvQuotationOpening = false;
+      if (activeView === 'canvas' && state === project && !isDxWorkflow()) renderVrvWorkspace();
+    }
+    return;
   }
 }
