@@ -9530,32 +9530,166 @@ function createPdfKitBuffer(draw) {
 
 function returnDeliveryNotePdfBuffer(note) {
   return createPdfKitBuffer(doc => {
-    const navy = "#102a5e";
-    doc.font("Helvetica-Bold").fontSize(18).fillColor(navy).text("RETURN DELIVERY NOTE", 44, 44);
-    doc.font("Helvetica").fontSize(10).text(`RDN No: ${note.rdnNo}`, 44, 82).text(`Date: ${formatChallanDate(note.date)}`, 320, 82);
-    doc.text(`Original Delivery Note: ${note.deliveryNoteNo || "—"}`, 44, 104);
-    doc.text(`Customer: ${note.customerName || "—"}`, 44, 126);
-    doc.text(`Project: ${note.projectName || "—"}`, 44, 148);
-    doc.moveTo(44, 178).lineTo(550, 178).strokeColor("#cbdaf4").stroke();
-    const header = y => {
-      doc.rect(44, y, 506, 28).fill("#e8effb");
-      doc.font("Helvetica-Bold").fontSize(9).fillColor(navy);
-      doc.text("MODEL / DESCRIPTION", 52, y + 9, { width: 270 });
-      doc.text("RETURNED", 350, y + 9, { width: 75, align: "center" });
-      doc.text("USABLE", 445, y + 9, { width: 75, align: "center" });
+    const pageWidth = 595.28;
+    const pageHeight = 841.89;
+    const tableX = 46;
+    const tableW = pageWidth - 92;
+    const contentBottom = 700;
+    const letterhead = path.join(PUBLIC, "assets", "letterhead-full.jpg");
+    const footer = path.join(PUBLIC, "assets", "quotation-footer.jpg");
+    const fontDir = path.join(PUBLIC, "assets", "fonts");
+    doc.registerFont("ReturnInter", path.join(fontDir, "Inter-Regular.ttf"));
+    doc.registerFont("ReturnInterSemiBold", path.join(fontDir, "Inter-SemiBold.ttf"));
+    doc.registerFont("ReturnInterBold", path.join(fontDir, "Inter-Bold.ttf"));
+    const ink = "#142a4d";
+    const muted = "#5b6b82";
+    const rule = "#d7e2ef";
+    const itemX = tableX + 38;
+    const returnedX = tableX + 388;
+    const returnedW = tableX + tableW - returnedX;
+    const itemTextW = returnedX - itemX - 18;
+    const tableRule = "#505553";
+    const tableCharcoal = "#383b39";
+    const drawBackground = () => {
+      if (fs.existsSync(letterhead)) doc.image(letterhead, 0, 0, { width: pageWidth, height: pageHeight });
+      if (fs.existsSync(footer)) {
+        doc.save().rect(0, 720, pageWidth, pageHeight - 720).clip();
+        doc.image(footer, 0, 0, { width: pageWidth, height: pageHeight });
+        doc.restore();
+      }
     };
-    let y = 188;
-    header(y); y += 28;
-    for (const line of note.lines || []) {
-      if (y > 735) { doc.addPage(); y = 44; header(y); y += 28; }
-      doc.font("Helvetica-Bold").fontSize(9).fillColor(navy).text(line.modelNo || "", 52, y + 7, { width: 270 });
-      doc.font("Helvetica").fontSize(8).fillColor("#526580").text(line.description || "", 52, y + 21, { width: 270 });
-      doc.fontSize(9).fillColor(navy).text(String(line.qty || 0), 350, y + 13, { width: 75, align: "center" });
-      doc.text(String(line.usableQty || 0), 445, y + 13, { width: 75, align: "center" });
-      doc.moveTo(44, y + 42).lineTo(550, y + 42).strokeColor("#e1e9f7").stroke();
-      y += 43;
+    const drawFirstPageHeader = () => {
+      drawBackground();
+      doc.fillColor(ink).font("ReturnInterBold").fontSize(10.2)
+        .text("COMFORT ZONE A/C. DEVICES TR. LLC", 44, 136, { width: 225 });
+      doc.fillColor("#34445c").font("ReturnInter").fontSize(8.6).text([
+        "SHOWROOM 1", "INDUSTRIAL AREA 18", "SHARJAH Sharjah 343105",
+        "U.A.E", "TRN 100543358400003", "00971561772530",
+        "mudassir@comfortzoneuae.com", "https://comfortzoneuae.com/"
+      ].join("\n"), 44, 150, { lineGap: 1.6 });
+
+      const heading = "RETURN DELIVERY NOTE";
+      const headingX = 280;
+      const headingW = pageWidth - headingX - 39;
+      doc.font("ReturnInterSemiBold");
+      let headingSize = 17;
+      while (headingSize > 14 && doc.fontSize(headingSize).widthOfString(heading) > headingW) headingSize -= 0.5;
+      doc.fillColor(ink).text(heading, headingX, 136, { width: headingW, align: "right" });
+      doc.fillColor(muted).font("ReturnInterSemiBold").fontSize(9)
+        .text(`Return Delivery Note# ${note.rdnNo || "-"}`, headingX, 164, { width: headingW, align: "right" });
+
+      const metaTop = 260;
+      doc.fillColor(muted).font("ReturnInterSemiBold").fontSize(9).text("Return From", 47, metaTop);
+      const customer = String(note.customerName || "-");
+      doc.fillColor(ink).font("ReturnInterSemiBold").fontSize(9.4);
+      const customerHeight = doc.heightOfString(customer, { width: 230, lineGap: 1.5 });
+      doc.text(customer, 47, metaTop + 14, { width: 230, lineGap: 1.5 });
+      doc.font("ReturnInter").fontSize(9).fillColor(muted);
+      doc.text("U.A.E", 47, metaTop + 17 + customerHeight);
+
+      const details = [
+        ["Return Date", formatChallanDate(note.date)],
+        ["Original DN", note.deliveryNoteNo || "Not linked"],
+        ...(note.projectName ? [["Project", note.projectName]] : []),
+        ["Status", note.status || "Draft"]
+      ];
+      doc.font("ReturnInter").fontSize(9);
+      const longestValue = Math.max(...details.map(([, value]) => doc.widthOfString(String(value || "-").trim())));
+      const valueW = Math.min(145, Math.max(76, Math.ceil(longestValue + 6)));
+      const valueX = tableX + tableW - valueW;
+      const colonX = valueX - 11;
+      const labelX = valueX - 90;
+      let detailY = metaTop + 1;
+      let detailBottom = detailY;
+      const detail = (label, value) => {
+        const text = String(value || "-").trim();
+        doc.fillColor(muted).font("ReturnInterSemiBold").fontSize(8.8)
+          .text(label, labelX, detailY, { width: 78 })
+          .text(":", colonX, detailY, { width: 8 });
+        doc.fillColor(ink).font("ReturnInter").fontSize(9);
+        const height = doc.heightOfString(text, { width: valueW, lineGap: 1.4 });
+        doc.text(text, valueX, detailY, { width: valueW, lineGap: 1.4 });
+        detailBottom = detailY + Math.max(12, height);
+        detailY = detailBottom + 7;
+      };
+      for (const [label, value] of details) detail(label, value);
+      return Math.max(detailBottom, metaTop + 29 + customerHeight) + 18;
+    };
+    const drawTableHeader = at => {
+      doc.rect(tableX, at, tableW, 28).fillAndStroke(tableCharcoal, tableRule);
+      doc.fillColor("#ffffff").font("ReturnInterSemiBold").fontSize(8.5);
+      doc.text("No.", tableX + 8, at + 9, { width: 24, align: "center" });
+      doc.text("Model / Description", itemX + 9, at + 9, { width: itemTextW });
+      doc.text("Returned Qty", returnedX + 5, at + 9, { width: returnedW - 10, align: "center" });
+      for (const x of [itemX, returnedX]) doc.moveTo(x, at).lineTo(x, at + 28).strokeColor(tableRule).lineWidth(0.6).stroke();
+      return at + 28;
+    };
+    let y = drawFirstPageHeader();
+    const newPage = (items = false) => {
+      doc.addPage({ size: "A4", margin: 0 });
+      drawBackground();
+      doc.fillColor(ink).font("ReturnInterSemiBold").fontSize(10)
+        .text("RETURN DELIVERY NOTE", tableX, 126, { width: 300 });
+      doc.font("ReturnInter").fontSize(9).fillColor(muted)
+        .text(note.rdnNo || "-", 390, 128, { width: 160, align: "right" });
+      y = items ? drawTableHeader(158) : 165;
+    };
+    if (y + 26 + 44 > contentBottom) newPage(true);
+    else y = drawTableHeader(y);
+
+    for (const [index, line] of (note.lines || []).entries()) {
+      const model = String(line.modelNo || "-");
+      const description = String(line.description || "");
+      doc.font("ReturnInterSemiBold").fontSize(9);
+      const modelHeight = doc.heightOfString(model, { width: itemTextW, lineGap: 1 });
+      doc.font("ReturnInter").fontSize(8.3);
+      const descriptionHeight = description ? doc.heightOfString(description, { width: itemTextW, lineGap: 1 }) : 0;
+      const rowHeight = Math.max(38, 13 + modelHeight + (description ? 2 + descriptionHeight : 0));
+      if (y + rowHeight > contentBottom) newPage(true);
+      doc.rect(tableX, y, tableW, rowHeight).fillAndStroke("#ffffff", rule);
+      for (const x of [itemX, returnedX]) doc.moveTo(x, y).lineTo(x, y + rowHeight).strokeColor(rule).lineWidth(0.6).stroke();
+      doc.fillColor(ink).font("ReturnInter").fontSize(9)
+        .text(String(index + 1), tableX + 8, y + 11, { width: 24, align: "center" });
+      doc.font("ReturnInterSemiBold").text(model, itemX + 9, y + 7, { width: itemTextW, lineGap: 1 });
+      if (description) doc.fillColor(muted).font("ReturnInter").fontSize(8.3)
+        .text(description, itemX + 9, y + 9 + modelHeight, { width: itemTextW, lineGap: 1 });
+      const returned = Number(line.qty || 0);
+      doc.fillColor(ink).font("ReturnInterSemiBold").fontSize(9)
+        .text(String(returned), returnedX + 5, y + 11, { width: returnedW - 10, align: "center" });
+      y += rowHeight;
     }
-    if (note.notes) { if (y > 730) { doc.addPage(); y = 44; } doc.font("Helvetica-Bold").fontSize(9).fillColor(navy).text("Notes", 44, y + 14); doc.font("Helvetica").text(note.notes, 44, y + 30, { width: 506 }); }
+    if (!(note.lines || []).length) {
+      doc.rect(tableX, y, tableW, 38).fillAndStroke("#ffffff", rule);
+      doc.font("ReturnInter").fontSize(9).fillColor(muted)
+        .text("No returned items.", tableX + 12, y + 10);
+      y += 38;
+    }
+    if (String(note.notes || "").trim()) {
+      y += 14;
+      const lines = String(note.notes).split(/\r?\n/).flatMap(paragraph => paragraph.trim()
+        ? pdfWrapWords(doc, paragraph, tableW - 20, "ReturnInter", 9) : [""]);
+      if (y + 37 > contentBottom) newPage();
+      doc.font("ReturnInterSemiBold").fontSize(9.2).fillColor(ink).text("Notes", tableX, y);
+      y += 18;
+      for (const [index, line] of lines.entries()) {
+        const remaining = lines.length - index;
+        const needed = remaining <= 4 ? remaining * 13 + 62 : 13;
+        if (y + needed > contentBottom) {
+          newPage();
+          doc.font("ReturnInterSemiBold").fontSize(9.2).fillColor(ink).text("Notes (continued)", tableX, y);
+          y += 19;
+        }
+        doc.font("ReturnInter").fontSize(9).fillColor(muted).text(line || " ", tableX, y, { width: tableW, lineBreak: false });
+        y += 13;
+      }
+      y += 6;
+    }
+    if (Math.max(y + 12, 580) + 46 > contentBottom) newPage();
+    const signY = Math.max(y + 12, 580);
+    doc.moveTo(tableX + 285, signY + 29).lineTo(tableX + tableW, signY + 29)
+      .strokeColor("#8f98a5").lineWidth(0.8).stroke();
+    doc.fillColor(muted).font("ReturnInter").fontSize(9)
+      .text("Date & Signature", tableX + 285, signY + 35);
   });
 }
 
@@ -9620,10 +9754,22 @@ async function deliveryNotePdfBuffer(payload) {
     const pageHeight = 841.89;
     const letterhead = path.join(PUBLIC, "assets", "letterhead-full.jpg");
     const footer = path.join(PUBLIC, "assets", "quotation-footer.jpg");
+    const fontDir = path.join(PUBLIC, "assets", "fonts");
+    doc.registerFont("DeliveryInter", path.join(fontDir, "Inter-Regular.ttf"));
+    doc.registerFont("DeliveryInterSemiBold", path.join(fontDir, "Inter-SemiBold.ttf"));
+    doc.registerFont("DeliveryInterBold", path.join(fontDir, "Inter-Bold.ttf"));
     const tableX = 46;
     const tableW = pageWidth - 92;
     const tableBottomY = 700;
-    const rowH = 43;
+    const ink = "#142a4d";
+    const muted = "#5b6b82";
+    const rule = "#d7e2ef";
+    const tableRule = "#505553";
+    const tableCharcoal = "#383b39";
+    const itemX = tableX + 38;
+    const qtyX = tableX + 388;
+    const qtyW = tableX + tableW - qtyX;
+    const itemTextW = qtyX - itemX - 18;
     const drawBackground = () => {
       if (fs.existsSync(letterhead)) doc.image(letterhead, 0, 0, { width: pageWidth, height: pageHeight });
       if (fs.existsSync(footer)) {
@@ -9634,9 +9780,16 @@ async function deliveryNotePdfBuffer(payload) {
     };
     const drawHeaderBlock = pageIndex => {
       drawBackground();
-      if (pageIndex > 0) return 120;
-      doc.fillColor("#333333").font("Helvetica-Bold").fontSize(10.8).text("COMFORT ZONE A/C. DEVICES TR. LLC", 44, 136);
-      doc.font("Helvetica").fontSize(9.5).text([
+      if (pageIndex > 0) {
+        doc.fillColor(ink).font("DeliveryInterSemiBold").fontSize(10)
+          .text("DELIVERY CHALLAN", tableX, 126, { width: 300 });
+        doc.fillColor(muted).font("DeliveryInter").fontSize(9)
+          .text(deliveryChallanNo(dn.dnNo), 390, 128, { width: 160, align: "right" });
+        return 158;
+      }
+      doc.fillColor(ink).font("DeliveryInterBold").fontSize(10.2)
+        .text("COMFORT ZONE A/C. DEVICES TR. LLC", 44, 136, { width: 225 });
+      doc.fillColor("#34445c").font("DeliveryInter").fontSize(8.6).text([
         "SHOWROOM 1",
         "INDUSTRIAL AREA 18",
         "SHARJAH Sharjah 343105",
@@ -9647,13 +9800,16 @@ async function deliveryNotePdfBuffer(payload) {
         "https://comfortzoneuae.com/"
       ].join("\n"), 44, 150, { lineGap: 1.6 });
 
-      const titleX = pageWidth - 39;
-      doc.fillColor("#000000").font("Helvetica").fontSize(27).text("DELIVERY CHALLAN", 160, 136, { width: titleX - 160, align: "right" });
-      doc.fillColor("#383838").font("Helvetica-Bold").fontSize(10).text(`Delivery Challan# ${deliveryChallanNo(dn.dnNo)}`, 160, 164, { width: titleX - 160, align: "right" });
+      const titleX = 280;
+      const titleW = pageWidth - titleX - 39;
+      doc.fillColor(ink).font("DeliveryInterSemiBold").fontSize(17)
+        .text("DELIVERY CHALLAN", titleX, 136, { width: titleW, align: "right" });
+      doc.fillColor(muted).font("DeliveryInterSemiBold").fontSize(9)
+        .text(`Delivery Challan# ${deliveryChallanNo(dn.dnNo)}`, titleX, 164, { width: titleW, align: "right" });
 
       const metaTop = 260;
-      doc.fillColor("#404040").font("Helvetica").fontSize(10.5).text("Deliver To", 47, metaTop);
-      doc.font("Helvetica-Bold").fontSize(9.7);
+      doc.fillColor(muted).font("DeliveryInterSemiBold").fontSize(9).text("Deliver To", 47, metaTop);
+      doc.fillColor(ink).font("DeliveryInterSemiBold").fontSize(9.4);
       const customerHeight = doc.heightOfString(dn.customerName || "", { width: 230, lineGap: 1.5 });
       doc.text(dn.customerName || "", 47, metaTop + 14, { width: 230, lineGap: 1.5 });
       const deliverLines = [
@@ -9662,7 +9818,7 @@ async function deliveryNotePdfBuffer(payload) {
         dn.phone
       ].filter(value => String(value || "").trim());
       const deliverY = metaTop + 14 + customerHeight + 3;
-      doc.font("Helvetica").fontSize(9.7);
+      doc.fillColor(muted).font("DeliveryInter").fontSize(9);
       const deliverHeight = doc.heightOfString(deliverLines.join("\n"), { width: 230, lineGap: 1.5 });
       doc.text(deliverLines.join("\n"), 47, deliverY, { width: 230, lineGap: 1.5 });
 
@@ -9676,10 +9832,10 @@ async function deliveryNotePdfBuffer(payload) {
       const drawDetailRow = (label, value) => {
         const valueText = String(value || "").trim();
         if (!valueText) return;
-        doc.font("Helvetica-Bold").fontSize(9.2).fillColor("#222222")
+        doc.font("DeliveryInterSemiBold").fontSize(8.8).fillColor(muted)
           .text(label, labelX, detailY, { width: labelW, align: "left" })
           .text(":", colonX, detailY, { width: 8 });
-        doc.font("Helvetica").fontSize(9.7).fillColor("#000000");
+        doc.font("DeliveryInter").fontSize(9).fillColor(ink);
         const valueH = doc.heightOfString(valueText, { width: valueW, align: "left", lineGap: 1.4 });
         doc.text(valueText, valueX, detailY, { width: valueW, align: "left", lineGap: 1.4 });
         detailBottom = detailY + Math.max(12, valueH);
@@ -9691,61 +9847,84 @@ async function deliveryNotePdfBuffer(payload) {
       return Math.max(detailBottom, deliverY + deliverHeight) + 18;
     };
     const drawTableHeader = y => {
-      doc.rect(tableX, y, tableW, 24).fill("#383b39");
-      doc.fillColor("#ffffff").font("Helvetica").fontSize(9.5);
-      doc.text("#", tableX + 13, y + 8);
-      doc.text("Item & Description", tableX + 40, y + 8);
-      doc.text("Qty", tableX + tableW - 60, y + 8, { width: 52, align: "right" });
-      return y + 24;
+      doc.rect(tableX, y, tableW, 28).fillAndStroke(tableCharcoal, tableRule);
+      doc.fillColor("#ffffff").font("DeliveryInterSemiBold").fontSize(8.5);
+      doc.text("No.", tableX + 8, y + 9, { width: 24, align: "center" });
+      doc.text("Model / Description", itemX + 9, y + 9, { width: itemTextW });
+      doc.text("Qty", qtyX + 5, y + 9, { width: qtyW - 10, align: "center" });
+      for (const x of [itemX, qtyX]) doc.moveTo(x, y).lineTo(x, y + 28).strokeColor(tableRule).lineWidth(0.6).stroke();
+      return y + 28;
     };
-    const drawLine = (line, index, rowY) => {
-      const contentTop = rowY + 8;
-      doc.fillColor("#000000").font("Helvetica").fontSize(9.5);
-      doc.text(String(index + 1), tableX + 13, contentTop + 5);
-      doc.text(line.modelNo || "", tableX + 40, contentTop, { width: tableW - 110 });
-      doc.font("Helvetica").fontSize(8.4);
-      const descLines = pdfWrapWords(doc, line.description || "", tableW - 120, "Helvetica", 8.4).slice(0, 2);
-      descLines.forEach((desc, descIndex) => doc.text(desc, tableX + 40, contentTop + 13 + descIndex * 10, { width: tableW - 120 }));
-      doc.font("Helvetica").fontSize(9.5).text(money(line.qtyGoingOut || line.quantity || 0), tableX + tableW - 70, contentTop, { width: 62, align: "right" });
-      doc.font("Helvetica").fontSize(8.4).text("pcs", tableX + tableW - 70, contentTop + 14, { width: 62, align: "right" });
-      doc.moveTo(tableX, rowY + rowH).lineTo(tableX + tableW, rowY + rowH).strokeColor("#9e9e9e").stroke();
-      return rowY + rowH;
+    const rowHeight = line => {
+      doc.font("DeliveryInterSemiBold").fontSize(9);
+      const modelHeight = doc.heightOfString(String(line.modelNo || ""), { width: itemTextW, lineGap: 1 });
+      doc.font("DeliveryInter").fontSize(8.3);
+      const description = String(line.description || "");
+      const descriptionHeight = description ? doc.heightOfString(description, { width: itemTextW, lineGap: 1 }) : 0;
+      return Math.max(43, 13 + modelHeight + (description ? 2 + descriptionHeight : 0));
+    };
+    const drawLine = (line, index, rowY, height) => {
+      doc.rect(tableX, rowY, tableW, height).fillAndStroke("#ffffff", rule);
+      for (const x of [itemX, qtyX]) doc.moveTo(x, rowY).lineTo(x, rowY + height).strokeColor(rule).lineWidth(0.6).stroke();
+      doc.fillColor(ink).font("DeliveryInter").fontSize(9)
+        .text(String(index + 1), tableX + 8, rowY + 11, { width: 24, align: "center" });
+      doc.font("DeliveryInterSemiBold").text(String(line.modelNo || ""), itemX + 9, rowY + 7, { width: itemTextW, lineGap: 1 });
+      if (line.description) {
+        doc.font("DeliveryInterSemiBold").fontSize(9);
+        const modelHeight = doc.heightOfString(String(line.modelNo || ""), { width: itemTextW, lineGap: 1 });
+        doc.fillColor(muted).font("DeliveryInter").fontSize(8.3)
+          .text(String(line.description), itemX + 9, rowY + 9 + modelHeight, { width: itemTextW, lineGap: 1 });
+      }
+      doc.fillColor(ink).font("DeliveryInterSemiBold").fontSize(9)
+        .text(money(line.qtyGoingOut || line.quantity || 0), qtyX + 5, rowY + 8, { width: qtyW - 10, align: "center" });
+      doc.fillColor(muted).font("DeliveryInter").fontSize(8.3)
+        .text("pcs", qtyX + 5, rowY + 23, { width: qtyW - 10, align: "center" });
+      return rowY + height;
     };
     const drawReceiver = y => {
-      const receiverY = y + 18;
-      doc.fillColor("#000000").font("Helvetica").fontSize(10.5)
-        .text("Receivers Name:", 345, receiverY)
-        .text("Receiver Number:", 345, receiverY + 25)
-        .text("Date & Signature:", 345, receiverY + 50);
+      const fieldX = tableX + 285;
+      const fieldRight = tableX + tableW;
+      const fieldTop = Math.max(y + 18, 510);
+      for (const [index, label] of ["Receiver Name & Number", "Date & Signature"].entries()) {
+        const lineY = fieldTop + 26 + index * 44;
+        doc.moveTo(fieldX, lineY).lineTo(fieldRight, lineY)
+          .strokeColor("#8f98a5").lineWidth(0.8).stroke();
+        doc.fillColor(muted).font("DeliveryInter").fontSize(9)
+          .text(label, fieldX, lineY + 6);
+      }
     };
 
     const lines = dn.lines || [];
     let pageIndex = 0;
     let tableStart = drawHeaderBlock(pageIndex);
-    if (tableStart + 24 + rowH > tableBottomY) {
+    if (tableStart + 28 + 43 > tableBottomY) {
       doc.addPage({ size: "A4", margin: 0 });
       pageIndex += 1;
       tableStart = drawHeaderBlock(pageIndex);
     }
     let y = drawTableHeader(tableStart);
     if (!lines.length) {
-      doc.fillColor("#000000").font("Helvetica").fontSize(9.5).text("No items added.", tableX + 13, y + 10);
-      drawReceiver(y + 40);
+      doc.rect(tableX, y, tableW, 38).fillAndStroke("#ffffff", rule);
+      doc.fillColor(muted).font("DeliveryInter").fontSize(9).text("No items added.", tableX + 12, y + 10);
+      y += 38;
+      if (y + 108 > tableBottomY) {
+        doc.addPage({ size: "A4", margin: 0 });
+        pageIndex += 1;
+        y = drawHeaderBlock(pageIndex) + 14;
+      }
+      drawReceiver(y);
       return;
     }
     lines.forEach((line, index) => {
-      if (y + rowH > tableBottomY) {
+      const height = rowHeight(line);
+      const receiverSpace = index === lines.length - 1 ? 108 : 0;
+      if (y + height + receiverSpace > tableBottomY) {
         doc.addPage({ size: "A4", margin: 0 });
         pageIndex += 1;
         y = drawTableHeader(drawHeaderBlock(pageIndex));
       }
-      y = drawLine(line, index, y);
+      y = drawLine(line, index, y, height);
     });
-    if (y + 95 > tableBottomY) {
-      doc.addPage({ size: "A4", margin: 0 });
-      pageIndex += 1;
-      y = drawTableHeader(drawHeaderBlock(pageIndex));
-    }
     drawReceiver(y);
   });
 }

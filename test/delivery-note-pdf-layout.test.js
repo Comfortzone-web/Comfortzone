@@ -40,7 +40,7 @@ const render = vm.runInNewContext(
   }
 );
 
-async function sample(name, projectName, deliveryLocation, customerName = "Marco Electromechanical Contracting LLC") {
+async function sample(name, projectName, deliveryLocation, customerName = "Marco Electromechanical Contracting LLC", lines = [{ modelNo: "FWW1200VANLEH-AOAE", description: "DAIKIN CHW FCU", qtyGoingOut: 2 }]) {
   textCalls = [];
   imageCalls = [];
   const buffer = await render({ deliveryNote: {
@@ -49,7 +49,7 @@ async function sample(name, projectName, deliveryLocation, customerName = "Marco
     customerName,
     projectName,
     deliveryLocation,
-    lines: [{ modelNo: "FWW1200VANLEH-AOAE", description: "DAIKIN CHW FCU", qtyGoingOut: 2 }]
+    lines
   } });
   const outputDir = process.env.DELIVERY_NOTE_PDF_QA_OUTPUT_DIR;
   if (outputDir) {
@@ -77,10 +77,32 @@ test("delivery challan aligns heading and detail columns, and expands for long v
     assert.deepEqual(calls.filter(call => call.value === ":").map(call => call.x), [414, 414, 414]);
     assert.equal(calls.find(call => call.value.startsWith("Warehouse VRV Replacement")).x, 422);
     assert.equal(calls.find(call => call.value.startsWith("Dubai Investment Park")).x, 422);
+    const receiverFields = ["Receiver Name & Number", "Date & Signature"].map(label => calls.find(call => call.value === label));
+    assert.ok(receiverFields.every(Boolean));
+    assert.ok(receiverFields.every(call => call.x === 331));
+    assert.equal(receiverFields[1].y - receiverFields[0].y, 44);
+    assert.ok(receiverFields[0].y >= 542);
+    assert.ok(receiverFields[1].y < 700);
+    assert.ok(!calls.some(call => call.value === "Receiver Number"));
   }
 
-  const tableY = result => result.calls.find(call => call.value === "Item & Description").y;
+  const tableY = result => result.calls.find(call => call.value === "Model / Description").y;
   assert.ok(tableY(short) < 350 + 8);
   assert.ok(tableY(long) > tableY(short) + 20);
   assert.ok(tableY(tallCustomer) > tableY(short));
+});
+
+test("delivery challan table keeps long item descriptions within paginated rows", async () => {
+  const lines = Array.from({ length: 24 }, (_, index) => ({
+    modelNo: `MODEL-${String(index + 1).padStart(3, "0")}`,
+    description: "Indoor equipment supplied for the replacement project and checked against the delivery schedule.",
+    qtyGoingOut: index + 1
+  }));
+  const result = await sample("multipage", "Warehouse VRV Replacement", "Dubai Investment Park", "Marco Electromechanical Contracting LLC", lines);
+  const pages = (result.buffer.toString("latin1").match(/\/Type \/Page\b/g) || []).length;
+  assert.ok(pages >= 2);
+  assert.equal(result.images.filter(image => image === "letterhead-full.jpg").length, pages);
+  assert.equal(result.images.filter(image => image === "quotation-footer.jpg").length, pages);
+  assert.equal(result.calls.filter(call => call.value === "Model / Description").length, pages);
+  assert.ok(result.calls.some(call => call.value === "MODEL-024"));
 });
