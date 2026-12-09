@@ -11,3 +11,8 @@ server-local*.log
 # Local OOL business records must never be published.
 data/ool-opening.json
 data/ool.json
+
+# Private Administration records are runtime data, never source fixtures.
+data/administration.json
+data/administration.json.lock
+data/administration.json.*.tmp

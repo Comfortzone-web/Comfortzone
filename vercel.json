@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "crons": [{ "path": "/api/administration/cron", "schedule": "0 4 * * *" }],
   "builds": [
     {
       "src": "server.js",

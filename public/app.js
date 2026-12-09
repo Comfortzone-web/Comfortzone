@@ -352,7 +352,10 @@ async function init() {
   const projectId = url.searchParams.get("project");
   const projectManagementPath = location.pathname.match(/^\/projects(?:\/([^/]+))?\/?$/);
   const maintenancePath = location.pathname.match(/^\/maintenance(?:\/(dashboard|amc|billing|schedule|work-orders|technicians|reports))?(?:\/([^/]+))?\/?$/);
-  if (maintenancePath && canAccessModule("maintenance")) {
+  const administrationPath = location.pathname.match(/^\/administration(?:\/(dashboard|employees|companies|vehicles|agreements|documents))?\/?$/);
+  if (administrationPath && canAccessModule("administration")) {
+    showAdministration(administrationPath[1] || "dashboard", false);
+  } else if (maintenancePath && canAccessModule("maintenance")) {
     await showMaintenance(maintenancePath[1] || "dashboard", maintenancePath[2] || "", false);
   } else if (projectManagementPath && canAccessModule("projects")) {
     await showProjects(projectManagementPath[1] || "");
@@ -457,7 +460,15 @@ function bindShell() {
       showMaintenance(button.dataset.maintenanceView);
     });
   });
+  $("#administrationBtn").addEventListener("click", () => {
+    if (!canAccessModule("administration")) return;
+    if (toggleActiveSidebarGroup("administration")) return;
+    showAdministration("dashboard");
+  });
+  document.querySelectorAll("[data-administration-view]").forEach(button => button.addEventListener("click", () => {collapsedSidebarGroups.delete("administration"); showAdministration(button.dataset.administrationView);}));
   window.addEventListener("popstate", () => {
+    const administration = location.pathname.match(/^\/administration(?:\/(dashboard|employees|companies|vehicles|agreements|documents))?\/?$/);
+    if(administration && canAccessModule("administration")) return showAdministration(administration[1]||"dashboard",false);
     const match = location.pathname.match(/^\/maintenance(?:\/(dashboard|amc|billing|schedule|work-orders|technicians|reports))?(?:\/([^/]+))?\/?$/);
     if (match && canAccessModule("maintenance")) showMaintenance(match[1] || "dashboard", match[2] || "", false);
   });
@@ -699,6 +710,7 @@ async function logout() {
   window.maintenanceModule?.reset?.();
   window.projectManagement?.reset?.();
   window.chequeManagement?.reset?.();
+  window.administration?.reset?.();
   window.OOL?.reset?.();
   currentUser = null;
   salesCrmState = null;
@@ -722,6 +734,7 @@ function isStaffUser() {
 function staffPurchasePermissions(){return appSettings?.purchaseSupplierAccess||[];}
 function canEditPurchaseSupplier(name=''){return !isStaffUser()||staffPurchasePermissions().some(x=>x.edit&&(!name||String(x.supplierName).toUpperCase().replace(/[^A-Z0-9]/g,'')===String(name).toUpperCase().replace(/[^A-Z0-9]/g,'')));}
 function canAccessModule(moduleName) {
+  if(moduleName === "administration") return norm(currentUser?.role) === "ADMIN";
   if (moduleName === "cheques") return ["ADMIN", "STAFF", "MTS"].includes(norm(currentUser?.role));
   if (moduleName === "maintenance") return ["ADMIN", "MTS"].includes(norm(currentUser?.role));
   if(isStaffUser()&&moduleName==="purchase")return staffPurchasePermissions().some(x=>x.view||x.edit);
@@ -750,6 +763,7 @@ function activeSidebarGroup() {
   if (activeView === "inventory") return "inventory";
   if (activeView === "canvas" || activeView === "documents") return "workflow";
   if (activeView === "maintenance") return "maintenance";
+  if (activeView === "administration") return "administration";
   return "";
 }
 
@@ -771,7 +785,8 @@ function applySidebarSubnavVisibility() {
     ["sales", "salesDeskBtn", "salesDeskSubnav"],
     ["workflow", "newProjectBtn", "projectSubnav"],
     ["inventory", "inventoryBtn", "inventorySubnav"],
-    ["maintenance", "maintenanceBtn", "maintenanceSubnav"]
+    ["maintenance", "maintenanceBtn", "maintenanceSubnav"],
+    ["administration", "administrationBtn", "administrationSubnav"]
   ].forEach(([group, buttonId, subnavId]) => {
     const button = $("#" + buttonId);
     const expanded = !button?.disabled && activeGroup === group && !collapsedSidebarGroups.has(group);
@@ -784,11 +799,11 @@ function applySidebarSubnavVisibility() {
 
 function applyRoleAccess() {
   const poOnly = isPoOnlyUser();
-  const lockIds = ["salesDeskBtn", "newProjectBtn", "workflowCanvasBtn", "dxWorkflowBtn", "documentsBtn", "inventoryBtn", "chequeManagementBtn", "purchaseOrdersBtn", "settingsBtn", "projectsBtn", "areaCalculationBtn", "maintenanceBtn"];
+  const lockIds = ["salesDeskBtn", "newProjectBtn", "workflowCanvasBtn", "dxWorkflowBtn", "documentsBtn", "inventoryBtn", "chequeManagementBtn", "purchaseOrdersBtn", "settingsBtn", "projectsBtn", "areaCalculationBtn", "maintenanceBtn", "administrationBtn"];
   lockIds.forEach(id => {
     const button = document.getElementById(id);
     if (!button) return;
-    const locked = !canAccessModule(id === "maintenanceBtn" ? "maintenance" : id === "settingsBtn" ? "settings"
+    const locked = !canAccessModule(id === "administrationBtn" ? "administration" : id === "maintenanceBtn" ? "maintenance" : id === "settingsBtn" ? "settings"
       : id === "projectsBtn" ? "projects" : id === "areaCalculationBtn" ? "area"
       : id === "purchaseOrdersBtn" ? "purchase"
       : id === "chequeManagementBtn" ? "cheques"
@@ -1187,6 +1202,22 @@ async function showMaintenance(page = "dashboard", recordId = "", navigate = tru
 }
 
 window.showMaintenance = showMaintenance;
+
+function showAdministration(page = 'dashboard', navigate = true) {
+  if(!canAccessModule('administration'))return;
+  activeView='administration';hideProjectManagementView();setCanvasActionsVisible(false);
+  ['canvasView','documentsView','inventoryView','purchaseOrdersView','areaCalculationView','salesDeskView','settingsView','chequeManagementView'].forEach(id=>$('#'+id)?.classList.add('hidden'));
+  $('#administrationView').classList.remove('hidden');
+  document.querySelectorAll('.sidebar .nav-button, .sidebar .subnav button').forEach(b=>b.classList.remove('active'));
+  $('#administrationBtn').classList.add('active');
+  applySidebarSubnavVisibility();
+  document.querySelectorAll('[data-administration-view]').forEach(b=>b.classList.toggle('active',b.dataset.administrationView===page));
+  renderViewActions();
+  if(navigate)history.pushState({},'',`/administration/${page}`);
+  window.administration.open(page,currentUser);
+}
+window.showAdministration=showAdministration;
+
 
 function showCanvas(mode = "") {
   if (!canAccessModule("workflow")) return showPurchaseOrders("list");
@@ -8562,6 +8593,10 @@ function setCanvasActionsVisible(visible) {
 }
 
 function renderViewActions() {
+  if(activeView !== "administration") { $("#administrationView")?.classList.add("hidden"); window.administration?.dismiss?.(); }
+  if(activeView !== "administration" && location.pathname.startsWith("/administration")) history.replaceState({}, "", "/");
+  $("#administrationBtn")?.classList.toggle("active", activeView === "administration");
+  document.querySelector(".app-shell")?.classList.toggle("administration-mode", activeView === "administration");
   if (activeView !== 'cheques') $('#chequeManagementView')?.classList.add('hidden');
   $('#chequeManagementBtn')?.classList.toggle('active', activeView === 'cheques');
   const actions = $("#viewActions");

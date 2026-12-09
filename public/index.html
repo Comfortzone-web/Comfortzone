@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/ool.css?v=20261128-staff-po-access">
   <link rel="stylesheet" href="/supplier-dn.css?v=20261124-match-quantity">
   <link rel="stylesheet" href="/cheque-management.css?v=20261130-mobile">
+  <link rel="stylesheet" href="/administration.css?v=20261209-folder-rename">
 </head>
 <body class="auth-pending">
   <div class="mobile-app-bar">
@@ -70,6 +71,15 @@
       <button data-maintenance-view="work-orders">Work Orders</button>
       <button data-maintenance-view="technicians">Technicians</button>
       <button data-maintenance-view="reports">Service Reports</button>
+    </div>
+    <button id="administrationBtn" class="nav-button hidden" aria-controls="administrationSubnav" aria-expanded="false"><span class="sidebar-icon" aria-hidden="true"></span><span class="nav-label">Administration</span><span class="sidebar-chevron" aria-hidden="true"></span></button>
+    <div id="administrationSubnav" class="subnav hidden">
+      <button data-administration-view="dashboard">Dashboard</button>
+      <button data-administration-view="employees">Employees</button>
+      <button data-administration-view="companies">Companies</button>
+      <button data-administration-view="vehicles">Vehicles</button>
+      <button data-administration-view="agreements">Rental &amp; Agreements</button>
+      <button data-administration-view="documents">Documents</button>
     </div>
     </nav>
     <div class="sidebar-footer">
@@ -126,6 +136,8 @@
     <section id="maintenanceView" class="maintenance-view hidden">
       <div id="maintenanceRoot"></div>
     </section>
+
+    <section id="administrationView" class="hidden"><div id="administrationRoot"></div></section>
 
     <section id="settingsView" class="inventory-view hidden">
       <div id="settingsRoot"></div>
@@ -196,6 +208,9 @@
   <script src="/ool-ui.js?v=20261130-fast-open"></script>
   <script src="/cheque-management.js?v=20261130-upload-picker"></script>
   <script src="/staff-po-settings.js?v=20261128-heading-status"></script>
+  <script src="/administration-company-matching.js?v=20261208-tenant-name"></script>
+  <script src="/administration-employee-documents.js?v=20261208-visa-fields"></script>
+  <script src="/administration.js?v=20261209-folder-rename"></script>
   <script src="/app.js?v=20261204-quotation-feedback"></script>
   <script>
     if ("serviceWorker" in navigator && window.isSecureContext) {
