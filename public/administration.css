@@ -285,8 +285,7 @@
 @media(max-width:680px){.adm-upload-guidance{flex-basis:100%;min-width:0}.adm-document-upload .adm-upload-top>input[type=file]{flex:1 1 180px}}
 @media(max-width:480px){.adm-document-upload .adm-upload-top>input[type=file]{flex-basis:100%;width:100%}}
 
-.adm-tabs>.adm-folder-delete{color:#cf334c;flex-shrink:0;align-self:center;width:28px;height:28px;padding:4px;margin:0;border:0;border-radius:6px}.adm-tabs>.adm-folder-delete:hover{background:#fff0f2;color:#b91c35}
-
-.adm-tabs>.adm-folder-delete svg{color:inherit}
-
-.adm-tabs>.adm-folder-rename{flex-shrink:0;align-self:center;width:28px;height:28px;padding:4px;margin:0;border:0;border-radius:6px;color:#536183}.adm-tabs>.adm-folder-rename:hover{background:#eef1ff;color:#3854bd}.adm-tabs>.adm-folder-rename svg{color:inherit}
+.adm-tabs>.adm-folder-rename,.adm-tabs>.adm-folder-delete{display:inline-grid;place-items:center;flex:none;align-self:center;width:30px;height:30px;padding:0;margin:0;border:0;border-radius:6px;line-height:1}
+.adm-tabs>.adm-folder-rename{color:#536183;margin-right:-4px}.adm-tabs>.adm-folder-rename:hover{background:#eef1ff;color:#3854bd}
+.adm-tabs>.adm-folder-delete{color:#cf334c}.adm-tabs>.adm-folder-delete:hover{background:#fff0f2;color:#b91c35}
+.adm-tabs>.adm-folder-rename svg,.adm-tabs>.adm-folder-delete svg{display:block;width:17px;height:17px;color:inherit}
