@@ -35,6 +35,26 @@ test('DX quotation buttons show the active create, open, or modify action',()=>{
  assert.match(button('modify-quotation','Modify Quotation','refresh-cw'),/disabled.*aria-busy="true".*Modifying\.\.\./);
  assert.doesNotMatch(button('quotation','Open Quotation','file-text',true),/aria-busy="true"/);
 });
+test('DX opens a recently loaded quotation without waiting for another server request',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../public/dx-boq-ui.js'),'utf8');
+ const start=source.indexOf('async function dxCreateQuotation('),end=source.indexOf('\n}',start)+2;
+ const boq={quotationId:'quote-1'};
+ let feedback=0,saved=0,opened=0;
+ const context=vm.createContext({
+  state:{id:'project-1'},canvas:{querySelector:()=>({textContent:'Open Quotation'})},
+  canAccessModule:()=>true,dxBoqData:()=>boq,showWorkflowQuotationFeedback:()=>{feedback++;},
+  waitForWorkflowFeedbackPaint:async()=>{},salesCrmState:{},salesCrmLoadedAt:Date.now(),viewDataRefreshMs:60000,
+  findSalesQuotation:()=>({id:'quote-1'}),dxSaveInBackground:()=>{saved++;},
+  editSalesQuotation:()=>{opened++;},activeView:'salesDesk',isDxWorkflow:()=>true
+ });
+ vm.runInContext("let dxQuotationOpening=false; let dxQuotationAction='';"+source.slice(start,end),context);
+ const opening=context.dxCreateQuotation();
+ assert.equal(feedback,1);
+ await opening;
+ assert.equal(saved,1);
+ assert.equal(opened,1);
+ assert.equal(vm.runInContext('dxQuotationOpening',context),false);
+});
 test('selection numbers are unique under concurrent allocation and stable on reopen',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dx-numbering-test-'));
  const create=vm.runInNewContext('('+extract(server,'createDxNumbering')+')',{fs,path});

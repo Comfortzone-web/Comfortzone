@@ -9192,6 +9192,28 @@ td[contenteditable="true"]:focus {
   margin: 10px 0 8px;
 }
 
+.sales-project-direct-uploaded-heading {
+  align-items: center;
+  display: flex;
+  gap: 9px;
+}
+
+.sales-project-direct-download-status {
+  align-items: center;
+  color: #52647d;
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 600;
+  gap: 5px;
+  margin: 10px 0 8px;
+}
+
+.sales-project-direct-download-status .po-upload-spinner {
+  border-width: 2px;
+  height: 12px;
+  width: 12px;
+}
+
 .sales-project-direct-table {
   border-collapse: collapse;
   font-size: 12px;

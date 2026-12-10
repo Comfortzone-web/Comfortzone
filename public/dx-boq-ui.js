@@ -123,21 +123,38 @@ async function dxBoqAction(action, rowId) {
 }
 async function dxCreateQuotation(modify = false) {
   if (dxQuotationOpening || !canAccessModule('sales')) return;
-  dxRecalculateBoq();
-  const pricingErrors = DXBoq.validate(dxBoqData());
-  if (pricingErrors.length) { dxBoqData().errors = pricingErrors; renderDxWorkspace(); return; }
   dxQuotationOpening = true;
   dxQuotationAction = modify ? 'modify-quotation' : 'quotation';
-  renderDxWorkspace();
+  const button = canvas.querySelector(`.dx-footer [data-dx-action="${dxQuotationAction}"]`);
+  showWorkflowQuotationFeedback(button, modify ? 'Modifying...' : button?.textContent?.includes('Open') ? 'Opening...' : 'Creating...');
   try {
-    await dxSave();
-    await loadSalesCrm({ force: true });
+    await waitForWorkflowFeedbackPaint();
+    if (!modify && dxBoqData().quotationId && salesCrmState && Date.now() - salesCrmLoadedAt < viewDataRefreshMs) {
+      const cached = findSalesQuotation(dxBoqData().quotationId);
+      if (cached) {
+        dxSaveInBackground();
+        editSalesQuotation(cached.id);
+        return;
+      }
+    }
+    dxRecalculateBoq();
+    const pricingErrors = DXBoq.validate(dxBoqData());
+    if (pricingErrors.length) { dxBoqData().errors = pricingErrors; return; }
+    renderDxWorkspace();
+    await Promise.all([dxSave(), loadSalesCrm()]);
     const linked = (salesData().quotations || []).find(quote => quote.id === dxBoqData().quotationId || quote.id === `dx-${state.id}`);
-    if (linked && !modify) { dxBoqData().quotationId=linked.id; await dxSave(); editSalesQuotation(linked.id); return; }
+    if (linked && !modify) {
+      const linkChanged = dxBoqData().quotationId !== linked.id;
+      dxBoqData().quotationId = linked.id;
+      if (linkChanged) await dxSave();
+      editSalesQuotation(linked.id);
+      return;
+    }
     const errors = DXBoq.validate(dxBoqData());
     if (!state.details.project?.trim()) errors.unshift('Enter Project Name.');
+    if (!findSalesCustomerByName(state.details.customer)) await loadSalesCrm({ force: true });
     if (!findSalesCustomerByName(state.details.customer)) errors.unshift('Select an existing Sales Desk customer in Client.');
-    if (errors.length) { dxBoqData().errors = errors; renderDxWorkspace(); return; }
+    if (errors.length) { dxBoqData().errors = errors; return; }
     const defaults = quoteDraftFromSource({ quoteType: 'DX' });
     salesCrmState = await api('/api/sales-crm/quotations', { method: 'POST', body: JSON.stringify({ fromDxBoq: true, modifyDxBoq: modify, sourceDxWorkflowId: state.id, terms: defaults.terms, notes: defaults.notes }) });
     const quotationId = salesCrmState.savedItemId;

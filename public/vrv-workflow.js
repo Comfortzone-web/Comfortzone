@@ -280,6 +280,7 @@ async function vrvExtract(append) {
     state.tables.thermal.columns=[...nextColumns];state.tables.thermal.rows=append?[...state.tables.thermal.rows,...incoming]:incoming;
     if(incoming.some(row=>Object.entries(row).some(([key,value])=>!key.startsWith('__')&&String(value??'').trim())))data.lastExtracted=new Date().toISOString();
     data.extractedMode=data.mode;
+    data.exportSourceUploadIds=append?[...new Set([...(data.exportSourceUploadIds||[]),...ids])]:[...ids];
     if(data.selectionMode==='manual')vrvManualPrefill();else buildWorkflowScheduleFromThermal();vrvDirty();await saveProject();toast(result.message||`Extracted ${incoming.length} rows.`);
   }catch(error){toast(error.message||'Thermal extraction failed');}finally{vrvBusy=false;vrvBusyAction='';renderVrvWorkspace();}
 }
@@ -360,9 +361,11 @@ async function vrvAction(action) {
     if(vrvBoqPricingError())return toast('Enter a positive Unit Price and ensure every Line Total is above AED 0.00 before creating the quotation.');
     const project = state;
     vrvQuotationOpening = true;
-    renderVrvWorkspace();
+    showWorkflowQuotationFeedback(canvas.querySelector('.dx-footer [data-vrv-action="quotation"]'),'Creating...');
     try {
-      await saveProject({manual:true});
+      await waitForWorkflowFeedbackPaint();
+      renderVrvWorkspace();
+      await Promise.all([saveProject({manual:true}),loadSalesCrm()]);
       await createSalesQuotationFromWorkflow();
     } finally {
       vrvQuotationOpening = false;

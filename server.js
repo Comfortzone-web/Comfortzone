@@ -7926,13 +7926,21 @@ function resolveSupplierStockModel(inventory, modelNo) {
   return best?.model || null;
 }
 
+function firstRepeatedScannedModel(value) {
+  const text = cleanCell(value);
+  // Some supplier DNs print the model twice within one product cell, sometimes
+  // with a batch marker between the two mentions. That is still one item.
+  const repeated = text.match(/^([A-Z0-9][A-Z0-9._/-]*)(?:\s*\(\s*BATCH\b[^)]*\))?[\s,;|]+\1(?=$|[\s,;|])/i);
+  return repeated ? repeated[1] : text;
+}
+
 function normalizeSupplierLine(line) {
   const detectedQty = Number(line.detectedQty ?? line.quantity ?? line.qty ?? 0) || 0;
   const finalQty = Number(line.finalQty ?? detectedQty) || 0;
   return {
     sdDocument: cleanCell(line.sdDocument || ""),
     id: line.id || id(),
-    modelNo: cleanCell(line.modelNo || line.model || line.unitName || "").toUpperCase(),
+    modelNo: firstRepeatedScannedModel(line.modelNo || line.model || line.unitName || "").toUpperCase(),
     description: cleanCell(line.description || ""),
     detectedQty,
     finalQty,
@@ -8490,7 +8498,7 @@ async function extractSupplierDnWithOpenAI(filePart, uploadId, inventory = null)
   const modelListRule = stockModels
     ? `Known stock model numbers are: ${stockModels}. Compare every detected model against this list and output the exact known stock model spelling when it clearly matches.`
     : "";
-  const content = [{ type: "input_text", text: `Extract supplier delivery note data for AC unit stock only. Return JSON with supplierDnNo, projectName, supplierName, lines [{modelNo, description, detectedQty, sdDocument, finalQty, status}]. Extract SD Document (Sales Order number) for each row; repeat header SD when common. Combine only rows sharing both model and SD. supplierName is the company issuing the delivery note, not the recipient or project name; use an empty string when unclear. Combine duplicate models. No prices. ${modelListRule} Be extra careful with Daikin model letter order: FXAQ is a valid family and must not be transposed as FXQA. If a model is unclear, keep the closest text you can read and mark it for review instead of inventing a model.` }];
+  const content = [{ type: "input_text", text: `Extract supplier delivery note data for AC unit stock only. Return JSON with supplierDnNo, projectName, supplierName, lines [{modelNo, description, detectedQty, sdDocument, finalQty, status}]. Extract SD Document (Sales Order number) for each row; repeat header SD when common. Read one item per printed item row and take its quantity from the Quantity column once. A product cell may print the exact same model number twice (for example FDMRN30AVKU on two lines, optionally with a batch label); use only the first model number in modelNo and do not create a second item or double its quantity. Separate printed item rows must retain their own quantities; combine only actual separate rows sharing both model and SD. supplierName is the company issuing the delivery note, not the recipient or project name; use an empty string when unclear. No prices. ${modelListRule} Be extra careful with Daikin model letter order: FXAQ is a valid family and must not be transposed as FXQA. If a model is unclear, keep the closest text you can read and mark it for review instead of inventing a model.` }];
   if (mime.includes("pdf")) content.push({ type: "input_file", filename: filePart.filename, file_data: `data:${mime};base64,${base64}` });
   else if (mime.startsWith("image/")) content.push({ type: "input_image", image_url: `data:${mime};base64,${base64}` });
   else return { supplierDnNo: "", projectName: "", lines: [], message: "Unsupported file type for OCR. Add rows manually." };
@@ -9102,7 +9110,7 @@ async function extractProjectDirectDeliveryWithOpenAI(filePart) {
   const base64 = filePart.body.toString("base64");
   const content = [{
     type: "input_text",
-    text: "Extract outbound delivery note item details for an HVAC project. Return JSON only. Identify deliveryNoteNo, date if present, and lines [{modelNo, sdDocument, quantity, status}]. Extract SD Document / sales order number per line; repeat header SD where common. Model number must be the exact equipment model/code when visible. Quantity must be the delivered quantity for that model. Combine duplicate model numbers. If quantity is unclear, use quantity 0 and status 'Needs Review'. If model is unclear, leave modelNo blank and status 'Needs Review'. Do not extract prices."
+    text: "Extract outbound delivery note item details for an HVAC project. Return JSON only. Identify deliveryNoteNo, date if present, and lines [{modelNo, sdDocument, quantity, status}]. Extract SD Document / sales order number per line; repeat header SD where common. Read one item per printed item row and its quantity from the Quantity column once. A product cell may print the same model number twice on separate lines, sometimes with a batch label; use only its first occurrence in modelNo, and do not create a second item or double the quantity. Separate printed item rows must retain their own quantities. Model number must be the exact equipment model/code when visible. If quantity is unclear, use quantity 0 and status 'Needs Review'. If model is unclear, leave modelNo blank and status 'Needs Review'. Do not extract prices."
   }];
   if (mime.includes("pdf")) content.push({ type: "input_file", filename: filePart.filename, file_data: `data:${mime};base64,${base64}` });
   else if (mime.startsWith("image/")) content.push({ type: "input_image", image_url: `data:${mime};base64,${base64}` });
@@ -9121,7 +9129,12 @@ async function extractProjectDirectDeliveryWithOpenAI(filePart) {
   const json = await response.json().catch(() => ({}));
   if (!response.ok) return { deliveryNoteNo: "", date: todayDisplayDate(), lines: [], message: json.error?.message || "Delivery note extraction failed." };
   try {
-    return JSON.parse(extractResponseText(json));
+    const extracted = JSON.parse(extractResponseText(json));
+    extracted.lines = (extracted.lines || []).map(line => ({
+      ...line,
+      modelNo: firstRepeatedScannedModel(line.modelNo)
+    }));
+    return extracted;
   } catch {
     return { deliveryNoteNo: "", date: todayDisplayDate(), lines: [], message: "Delivery note OCR response could not be parsed." };
   }

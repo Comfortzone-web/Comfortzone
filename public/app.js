@@ -26,6 +26,7 @@ let inventoryDashboardSearchQuery = "";
 let activeSupplierDnId = "";
 let supplierVerificationDismissed = false;
 let supplierAllPage = 1;
+let supplierSearchQuery = "";
 let deliveryDraft = null;
 let deliverySavePending = false;
 let deliveryListPage = 1;
@@ -1004,6 +1005,15 @@ function workflowScheduleTitle(project = state) {
 
 function workflowTableDownloadFilename(key) {
   if (key === "vrvSchedule" && isDxWorkflow()) return "DX Schedule.xlsx";
+  if (key === "thermal" && !isDxWorkflow() && state?.vrv?.mode !== "custom") {
+    const ids = state.vrv?.exportSourceUploadIds || state.thermalChatSelection?.uploadIds || state.vrv?.selectedUploadIds || [];
+    if (ids.length === 1) {
+      const originalName = state.uploads?.find(upload => upload.id === ids[0])?.originalName || "";
+      const name = originalName.replace(/\.[^.]+$/, "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim();
+      if (name) return `Export - ${name}.xlsx`;
+    }
+    if (ids.length > 1) return "Export - Multiple VRV Uploads.xlsx";
+  }
   return tableDownloadFilenames[key] || `${key}.xlsx`;
 }
 
@@ -1459,6 +1469,22 @@ function refreshWorkflowTitleSpinner() {
     spinner.classList.toggle("hidden", !workflowUploadLoading && !dxQuotationOpening && !vrvQuotationOpening);
     spinner.setAttribute("aria-label", workflowUploadLoading ? "Uploading workflow file" : "Processing quotation");
   }
+}
+
+function showWorkflowQuotationFeedback(button, label) {
+  if (!button) return;
+  const spinner = document.createElement("span");
+  spinner.className = "workflow-quotation-spinner";
+  spinner.setAttribute("aria-hidden", "true");
+  button.replaceChildren(spinner, document.createTextNode(label));
+  button.dataset.quotationProcessing = "";
+  button.setAttribute("aria-busy", "true");
+  button.closest(".dx-footer")?.querySelectorAll("button").forEach(action => { action.disabled = true; });
+  refreshWorkflowTitleSpinner();
+}
+
+function waitForWorkflowFeedbackPaint() {
+  return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
 async function showSalesDesk(screen = "dashboard") {
@@ -2069,7 +2095,7 @@ function inventoryTopbarConfig() {
       title: "Supplier DN",
       subtitle: "Upload, verify, and confirm stock in.",
       searchId: "supplierSearchInput",
-      searchValue: "",
+      searchValue: supplierSearchQuery,
       search: "Search DN No, Project Name, Model No",
       actions: `<button class="sales-secondary" data-inventory-top-action="supplier-all">Supplier DN</button><button class="sales-primary" data-inventory-top-action="upload-dn">Upload DN</button>`
     },
@@ -2077,7 +2103,7 @@ function inventoryTopbarConfig() {
       title: "Supplier DN",
       subtitle: "All uploaded and manual stock entries.",
       searchId: "supplierAllSearchInput",
-      searchValue: "",
+      searchValue: supplierSearchQuery,
       search: "Search DN No, Project Name, Model No",
       actions: `<button class="sales-secondary" data-inventory-top-action="supplier-latest">Latest 5</button><button class="sales-primary" data-inventory-top-action="upload-dn">Upload DN</button>`
     },
@@ -3695,7 +3721,7 @@ function salesProjectDirectDeliverySection(project = {}) {
         </div>
       </div>
       <div class="sales-project-direct-uploaded">
-        <h4>Uploaded Information</h4>
+        <div class="sales-project-direct-uploaded-heading"><h4>Uploaded Information</h4><span class="sales-project-direct-download-status hidden" data-project-direct-download-status role="status"><i class="po-upload-spinner" aria-hidden="true"></i>Downloading...</span></div>
         <table class="sales-project-direct-table">
           <thead><tr><th>Date</th><th>Delivery Note No.</th><th>Total Quantity</th><th>Actions</th></tr></thead>
           <tbody data-project-direct-uploaded-body>
@@ -4058,7 +4084,11 @@ function openSalesProjectDrawer(itemId = "", draft = null) {
       salesProjectRefreshDirectDetectedStatuses(modal);
     }
     const downloadUpload = event.target.closest("[data-download-project-direct]");
-    if (downloadUpload) downloadSalesProjectDirectUpload(project.id, downloadUpload.dataset.downloadProjectDirect);
+    if (downloadUpload) {
+      modal.querySelectorAll("[data-project-direct-menu-panel]").forEach(panel => panel.classList.remove("open"));
+      downloadSalesProjectDirectUpload(modal, project.id, downloadUpload.dataset.downloadProjectDirect);
+      return;
+    }
     const editUpload = event.target.closest("[data-edit-project-direct-upload]");
     if (editUpload && norm(currentUser?.role) === "ADMIN") openSalesProjectDirectEditor(modal, editUpload.dataset.editProjectDirectUpload);
     if (event.target.closest("[data-cancel-project-direct-edit]")) modal.querySelector("[data-project-direct-editor]").hidden = true;
@@ -4329,12 +4359,24 @@ async function verifySalesProjectDirectDelivery(modal, project) {
   toast("Delivery note verified. Delivered quantities updated successfully.");
 }
 
-async function downloadSalesProjectDirectUpload(projectId, uploadId) {
+async function downloadSalesProjectDirectUpload(modal, projectId, uploadId) {
   if (!projectId || !uploadId) return toast("Save the project before downloading this upload.");
-  const project = (salesData().projects || []).find(item => item.id === projectId);
-  const upload = (project?.directDeliveryUploads || []).find(item => item.uploadId === uploadId || item.id === uploadId);
-  const blob = await api(`/api/sales-crm/projects/${encodeURIComponent(projectId)}/direct-delivery/uploads/${encodeURIComponent(uploadId)}`);
-  downloadBlob(blob, upload?.originalName || "Delivery Note");
+  if (modal._directDownloadPending) return;
+  modal._directDownloadPending = true;
+  const status = modal.querySelector("[data-project-direct-download-status]");
+  status?.classList.remove("hidden");
+  try {
+    const project = (salesData().projects || []).find(item => item.id === projectId);
+    const upload = (project?.directDeliveryUploads || []).find(item => item.uploadId === uploadId || item.id === uploadId);
+    const blob = await api(`/api/sales-crm/projects/${encodeURIComponent(projectId)}/direct-delivery/uploads/${encodeURIComponent(uploadId)}`);
+    downloadBlob(blob, upload?.originalName || "Delivery Note");
+    toast("Delivery note download started.");
+  } catch (error) {
+    toast(error.message || "Could not download the delivery note.");
+  } finally {
+    status?.classList.add("hidden");
+    modal._directDownloadPending = false;
+  }
 }
 
 async function deleteSalesProjectDirectUpload(modal, project, uploadId) {
@@ -11025,18 +11067,19 @@ function refreshDashboardStockOverview() {
 
 function supplierDnViewHtml() {
   const dns = inventoryState.supplierDns || [];
-  const latestDns = dns.slice(0, 5);
+  const list = supplierDnListState(false);
   const active = activeSupplierDnId ? dns.find(dn => dn.id === activeSupplierDnId) : null;
   return `
     <div class="inventory-topbar">
       <div class="inventory-title"><h2>Supplier DN</h2><p>Latest 5 stock-in records and upload verification.</p></div>
-      <div class="inventory-search"><input id="supplierSearchInput" placeholder="Search DN No, Project Name, Model No"></div>
+      <div class="inventory-search"><input id="supplierSearchInput" value="${escapeHtml(supplierSearchQuery)}" placeholder="Search DN No, Project Name, Model No"></div>
     </div>
     <div class="inventory-card inventory-list-card">
-      <div class="inventory-list-heading"><h3><span class="supplier-heading-icon"><img src="/assets/maintenance-icons/clipboard-list.svg" alt=""></span>Supplier DNs</h3><span>${latestDns.length} recent record${latestDns.length === 1 ? "" : "s"}</span></div>
-      <table class="inventory-table inventory-list-table supplier-dn-table"><thead><tr><th>Date</th><th>Details</th><th>Models</th><th>Total Qty</th><th>Status</th><th>Action</th></tr></thead><tbody>
-        ${supplierDnRows(latestDns)}
+      <div class="inventory-list-heading"><h3><span class="supplier-heading-icon"><img src="/assets/maintenance-icons/clipboard-list.svg" alt=""></span>Supplier DNs</h3><span data-supplier-dn-count>${list.countLabel}</span></div>
+      <table class="inventory-table inventory-list-table supplier-dn-table"><thead><tr><th>Date</th><th>Details</th><th>Models</th><th>Total Qty</th><th>Status</th><th>Action</th></tr></thead><tbody data-supplier-dn-rows>
+        ${supplierDnRows(list.rows)}
       </tbody></table>
+      <div data-supplier-dn-pagination>${list.pagination}</div>
     </div>
     ${supplierVerificationDismissed ? "" : `<div class="inventory-card supplier-verification-card">
       <div class="supplier-verification-bar">
@@ -11049,24 +11092,51 @@ function supplierDnViewHtml() {
 }
 
 function supplierDnAllViewHtml() {
-  const dns = inventoryState.supplierDns || [];
-  const pageSize = 50;
-  const totalPages = Math.max(1, Math.ceil(dns.length / pageSize));
-  supplierAllPage = Math.min(Math.max(1, supplierAllPage), totalPages);
-  const pageRows = dns.slice((supplierAllPage - 1) * pageSize, supplierAllPage * pageSize);
+  const list = supplierDnListState(true);
   return `
     <div class="inventory-topbar">
       <div class="inventory-title"><h2>Supplier DN</h2><p>All uploaded and manual stock entries.</p></div>
-      <div class="inventory-search"><input id="supplierAllSearchInput" placeholder="Search DN No, Project Name, Model No"></div>
+      <div class="inventory-search"><input id="supplierAllSearchInput" value="${escapeHtml(supplierSearchQuery)}" placeholder="Search DN No, Project Name, Model No"></div>
     </div>
     <div class="inventory-card inventory-list-card">
-      <div class="inventory-list-heading"><h3><span class="supplier-heading-icon"><img src="/assets/maintenance-icons/clipboard-list.svg" alt=""></span>All Supplier DNs</h3><span>${dns.length} record${dns.length === 1 ? "" : "s"} in this view</span></div>
-      <table class="inventory-table inventory-list-table supplier-dn-all-table"><thead><tr><th>Date</th><th>Details</th><th>Models</th><th>Total Qty</th><th>Status</th><th>Action</th></tr></thead><tbody>
-        ${supplierDnRows(pageRows)}
+      <div class="inventory-list-heading"><h3><span class="supplier-heading-icon"><img src="/assets/maintenance-icons/clipboard-list.svg" alt=""></span>All Supplier DNs</h3><span data-supplier-dn-count>${list.countLabel}</span></div>
+      <table class="inventory-table inventory-list-table supplier-dn-all-table"><thead><tr><th>Date</th><th>Details</th><th>Models</th><th>Total Qty</th><th>Status</th><th>Action</th></tr></thead><tbody data-supplier-dn-rows>
+        ${supplierDnRows(list.rows)}
       </tbody></table>
-      ${supplierDnPagination(dns.length, pageSize, supplierAllPage)}
+      <div data-supplier-dn-pagination>${list.pagination}</div>
     </div>
   `;
+}
+
+function supplierDnListState(allRecords) {
+  const dns = inventoryState?.supplierDns || [];
+  const query = supplierSearchQuery.trim().toLowerCase();
+  const matches = query ? dns.filter(dn => [
+    dn.supplierDnNo, dn.projectName, dn.supplierName, supplierDnModels(dn),
+    ...(dn.lines || []).map(line => line.description || "")
+  ].some(value => String(value || "").toLowerCase().includes(query))) : dns;
+  if (!allRecords && !query) {
+    const rows = matches.slice(0, 5);
+    return { rows, countLabel: `${rows.length} recent record${rows.length === 1 ? "" : "s"}`, pagination: "" };
+  }
+  const pageSize = 50;
+  supplierAllPage = Math.min(Math.max(1, supplierAllPage), Math.max(1, Math.ceil(matches.length / pageSize)));
+  const rows = matches.slice((supplierAllPage - 1) * pageSize, supplierAllPage * pageSize);
+  const countLabel = query
+    ? `${matches.length} matching record${matches.length === 1 ? "" : "s"}`
+    : `${matches.length} record${matches.length === 1 ? "" : "s"} in this view`;
+  return { rows, countLabel, pagination: supplierDnPagination(matches.length, pageSize, supplierAllPage) };
+}
+
+function refreshSupplierDnSearchResults() {
+  const root = $("#inventoryRoot");
+  const list = supplierDnListState(inventoryScreen === "supplierAll");
+  const count = root.querySelector("[data-supplier-dn-count]");
+  const body = root.querySelector("[data-supplier-dn-rows]");
+  const pagination = root.querySelector("[data-supplier-dn-pagination]");
+  if (count) count.textContent = list.countLabel;
+  if (body) body.innerHTML = supplierDnRows(list.rows);
+  if (pagination) pagination.innerHTML = list.pagination;
 }
 
 function supplierDnRows(dns) {
@@ -11086,7 +11156,7 @@ function supplierDnRows(dns) {
       ? `<span class="supplier-dn-confirming-pill" role="status"><span class="po-upload-spinner" aria-hidden="true"></span>Confirming...</span>`
       : statusPill(dn.status);
     return `<tr><td>${formatInventoryDate(dn.uploadedDate)}</td><td>${detailsHtml}</td><td class="supplier-dn-models-cell${modelsClass}">${escapeHtml(models)}</td><td>${sumSupplierQty(dn)}</td><td>${statusHtml}</td><td>${actions.length ? rowMenu(actions) : "-"}</td></tr>`;
-  }).join("") || `<tr><td colspan="6">No Supplier DN uploaded.</td></tr>`;
+  }).join("") || `<tr><td colspan="6">${supplierSearchQuery.trim() ? "No matching Supplier DNs found." : "No Supplier DN uploaded."}</td></tr>`;
 }
 
 function supplierDnModels(dn) {
@@ -12783,8 +12853,11 @@ function handleInventoryInput(event) {
     returnSearchQuery = input.value;
     return filterScopedTable(".return-list-table", input.value);
   }
-  if (input.id === "supplierSearchInput") return filterScopedTable(".supplier-dn-table", input.value);
-  if (input.id === "supplierAllSearchInput") return filterScopedTable(".supplier-dn-all-table", input.value);
+  if (input.id === "supplierSearchInput" || input.id === "supplierAllSearchInput") {
+    supplierSearchQuery = input.value;
+    supplierAllPage = 1;
+    return refreshSupplierDnSearchResults();
+  }
   if (input.dataset.supplierField) {
     const dn = activeSupplierDn();
     if (dn) dn[input.dataset.supplierField] = input.dataset.supplierField === "uploadedDate" ? parseInventoryDate(input.value) : input.value;

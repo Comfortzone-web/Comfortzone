@@ -20,7 +20,10 @@ function workflow() {
     tableRowClass: () => '', tableCellNeedsReview: () => false, isGeneratedTableRow: () => false,
     VRV_SYSTEM_TOTAL_COLUMNS: ['Rq TC'], fmt: value => String(value), round2: value => Math.round(value * 100) / 100, num: value => Number(value) || 0,
     norm: value => String(value || '').trim().toLowerCase(), workflowCostingPriceItems: () => [],
-    rebuildVrvScheduleTotals: () => {}, vrvScheduleTotalValue: () => 0
+    rebuildVrvScheduleTotals: () => {}, vrvScheduleTotalValue: () => 0,
+    canvas: { querySelector: () => ({ textContent: 'Create Quotation' }) },
+    showWorkflowQuotationFeedback: () => {}, waitForWorkflowFeedbackPaint: async () => {},
+    loadSalesCrm: async () => {}
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/vrv-workflow.js'), 'utf8'), context);
   return { project, context, run: source => vm.runInContext(source, context) };
@@ -143,13 +146,15 @@ test('VRV quotation cannot open with missing or zero prices in either selection 
 test('VRV quotation starts once, shows progress, and restores controls after an error', async () => {
   const { project, context, run } = workflow();
   project.tables.costing.rows = [{ Model: 'FXMQ', Qty: 1, 'Final Price (AED)': 100, 'Increased Final Price (AED)': 120, 'Amount (AED)': 120 }];
-  let rejectSave, saved = 0, opened = 0;
+  let rejectSave, saved = 0, opened = 0, feedback = 0;
   context.activeView = 'canvas';
   context.isDxWorkflow = () => false;
   context.renderVrvWorkspace = () => {};
+  context.showWorkflowQuotationFeedback = () => { feedback += 1; };
   context.saveProject = () => { saved += 1; return new Promise((_, reject) => { rejectSave = reject; }); };
   context.createSalesQuotationFromWorkflow = async () => { opened += 1; };
   const first = run("vrvAction('quotation')");
+  assert.equal(feedback, 1);
   await run("vrvAction('quotation')");
   assert.equal(saved, 1);
   assert.match(run("vrvButton('quotation','Create Quotation','file-text',true)"), /Creating\.\.\.[^<]*<\/button>/);
