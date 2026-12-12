@@ -5093,7 +5093,7 @@ function salesOrderBookHtml() {
         <section class="order-book-table-card">
           <div class="pipeline-table-wrap ${totalsRow ? "has-totals" : ""}">
             <table class="sales-table order-book-table ${totalsRow ? "has-totals" : ""}">
-              <thead><tr><th>Order No</th><th>Customer</th><th>Job Description</th><th>Order Value</th><th>Received</th><th>Balance</th><th>Order Status</th><th><span class="order-book-actions-label">Actions</span></th></tr></thead>
+              <thead><tr><th>Order No</th><th>Customer</th><th>Job Description</th><th>Order Value</th><th>Received</th><th>Balance</th><th>Order Status</th><th aria-label="Order actions"></th></tr></thead>
               <tbody>${rows.map(order => salesOrderBookRow(order)).join("") || `<tr><td colspan="8" class="pipeline-empty">No orders found.</td></tr>`}</tbody>
               ${totalsRow ? `<tfoot>${totalsRow}</tfoot>` : ""}
             </table>
@@ -5354,6 +5354,15 @@ function salesOrderBookRow(order) {
   `;
 }
 
+function openSalesOrderBookDetail(orderId) {
+  if (!salesOrderBookRows().some(order => order.id === orderId)) return toast("Order not found. Refresh the Order Book and try again.");
+  salesOrderBookDetailId = orderId;
+  renderSalesDesk();
+  const detail = $("#salesDeskRoot .order-book-detail");
+  detail?.scrollIntoView({ block: window.matchMedia("(max-width: 1280px)").matches ? "start" : "nearest", inline: "nearest" });
+  detail?.focus({ preventScroll: true });
+}
+
 function salesOrderBookBadge(label, type = "", withIcon = false) {
   const key = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const icon = key === "completed" ? "check" : key.includes("partial") ? "hourglass" : key.includes("pending") ? "hourglass" : "file-text";
@@ -5366,7 +5375,7 @@ function salesMoneyPlain(value) {
 
 function salesOrderBookDetailPanel(order) {
   return `
-    <aside class="order-book-detail">
+    <aside class="order-book-detail" tabindex="-1">
       <div class="pipeline-detail-head">
         <div class="pipeline-detail-title">
           <h3>${escapeHtml(order.orderNo)}</h3>
@@ -6692,10 +6701,7 @@ async function handleSalesClick(event) {
   if (action === "delete-follow-up") deleteSalesItem("followUps", target.dataset.salesId);
   if (action === "complete-follow-up") completeSalesFollowUp(target.dataset.salesId);
   if (action === "new-order-book") openOrderBookForm();
-  if (action === "view-order-book") {
-    salesOrderBookDetailId = target.dataset.salesId || "";
-    renderSalesDesk();
-  }
+  if (action === "view-order-book") return openSalesOrderBookDetail(target.dataset.salesId || "");
   if (action === "close-order-book-detail") {
     salesOrderBookDetailId = "";
     renderSalesDesk();
@@ -6755,10 +6761,7 @@ async function handleSalesMenuAction(action, itemId, meta = {}) {
   if (action === "edit-follow-up") return openSalesForm("followUps", itemId);
   if (action === "complete-follow-up") return completeSalesFollowUp(itemId);
   if (action === "delete-follow-up") return deleteSalesItem("followUps", itemId);
-  if (action === "view-order-book") {
-    salesOrderBookDetailId = itemId;
-    return renderSalesDesk();
-  }
+  if (action === "view-order-book") return openSalesOrderBookDetail(itemId);
   if (action === "edit-order-book") return openOrderBookForm(itemId);
   if (action === "order-book-po") return openOrderBookAttachment(itemId, "po");
   if (action === "order-book-invoice") return openOrderBookAttachment(itemId, "invoice");

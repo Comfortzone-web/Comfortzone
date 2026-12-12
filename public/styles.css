@@ -3180,7 +3180,6 @@ td[contenteditable="true"]:focus {
 .order-book-table th:nth-child(6) { width: 10%; }
 .order-book-table th:nth-child(7) { width: 13%; }
 .order-book-table th:nth-child(8) { width: 6%; white-space: nowrap; }
-.order-book-body.has-detail .order-book-actions-label { display: none; }
 
 .order-book-table th {
   padding: 10px 8px;
@@ -3300,6 +3299,7 @@ td[contenteditable="true"]:focus {
 .order-book-detail {
   position: sticky;
   top: 14px;
+  scroll-margin-top: 100px;
   max-height: calc(100vh - 120px);
   overflow: auto;
   padding: 16px;
@@ -3351,7 +3351,7 @@ td[contenteditable="true"]:focus {
 @media (max-width: 1280px) {
   .order-book-kpis { grid-template-columns: repeat(3, minmax(150px, 1fr)); }
   .order-book-body.has-detail { grid-template-columns: 1fr; }
-  .order-book-detail { position: static; max-height: none; }
+  .order-book-body.has-detail .order-book-detail { order: -1; position: static; max-height: none; }
 }
 
 .sales-leads-page {
