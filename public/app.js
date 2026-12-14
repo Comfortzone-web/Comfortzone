@@ -29,6 +29,7 @@ let supplierAllPage = 1;
 let supplierSearchQuery = "";
 let deliveryDraft = null;
 let deliverySavePending = false;
+let deliveryDownloadPending = false;
 let deliveryListPage = 1;
 let deliverySearchQuery = "";
 let returnSearchQuery = "";
@@ -1299,7 +1300,7 @@ async function showInventory(screen = "dashboard") {
   if (topbar) {
     const titleHtml = topbar.title === "Supplier DN"
       ? `<span>Inventory</span><b>›</b><strong class="inventory-section-title">${escapeHtml(topbar.title)} <span class="po-upload-spinner supplier-dn-title-spinner ${supplierDnUploadLoading || supplierDnConfirmPending.size ? "" : "hidden"}" role="status" aria-label="Processing supplier DN"></span></strong>`
-      : `<span>Inventory</span><b>&lt;</b><strong>${escapeHtml(topbar.title)}</strong>`;
+      : `<span>Inventory</span><b>&lt;</b><strong>${escapeHtml(topbar.title)}${topbar.title === "Delivery Note" ? ` ${deliveryDownloadIndicatorHtml()}` : ''}</strong>`;
     $("#pageTitle").innerHTML = titleHtml;
     $("#projectMeta").textContent = topbar.subtitle;
   } else {
@@ -10975,6 +10976,7 @@ function renderInventory() {
   else content = inventoryDashboardHtml();
   root.innerHTML = inventoryTopbarConfig() ? `<div class="inventory-topbar-moved ${["supplier","supplierAll"].includes(inventoryScreen)?"supplier-dn-page":""}">${content}</div>` : content;
   bindInventoryEvents();
+  refreshDeliveryDownloadState();
 }
 
 function renderInventoryLoading() {
@@ -11570,7 +11572,7 @@ function deliveryFormHtml(dn) {
     </tbody></table></div>
     <div class="inventory-actions delivery-add-row"><button class="ghost-button" id="addDeliveryLineBtn"><img src="/assets/maintenance-icons/plus.svg" alt="">Add Row</button></div>
     </section>
-    <div class="inventory-actions delivery-modal-footer">${deliveryNotePdfAvailable(dn) ? `<button class="ghost-button" id="downloadDraftPdfBtn"><img src="/assets/maintenance-icons/download.svg" alt="">Download PDF</button>` : ""}<button class="ghost-button" id="saveDraftBtn"><img src="/assets/maintenance-icons/save.svg" alt="">Save Draft</button><button class="primary-button" id="issueDeliveryBtn"><img src="/assets/maintenance-icons/check.svg" alt="">Create Delivery Note</button></div>
+    <div class="inventory-actions delivery-modal-footer">${deliveryNotePdfAvailable(dn) ? `<button class="ghost-button" id="downloadDraftPdfBtn"><img src="/assets/maintenance-icons/download.svg" alt=""><span data-delivery-download-label>Download PDF</span></button>` : ""}<button class="ghost-button" id="saveDraftBtn"><img src="/assets/maintenance-icons/save.svg" alt="">Save Draft</button><button class="primary-button" id="issueDeliveryBtn"><img src="/assets/maintenance-icons/check.svg" alt="">Create Delivery Note</button></div>
   `;
 }
 
@@ -11588,7 +11590,7 @@ function openDeliveryModal(note = null) {
   modal.innerHTML = `
     <div class="modal delivery-note-modal">
       <div class="inventory-topbar">
-        <div class="delivery-modal-heading"><span class="delivery-modal-title-icon"><img src="/assets/maintenance-icons/file-text.svg" alt=""></span><div><h2>${note ? "Edit Delivery Note" : "Create Delivery Note"}</h2><p class="inventory-muted">Create and issue outbound delivery notes.</p></div></div>
+        <div class="delivery-modal-heading"><span class="delivery-modal-title-icon"><img src="/assets/maintenance-icons/file-text.svg" alt=""></span><div><h2>${note ? "Edit Delivery Note" : "Create Delivery Note"} ${deliveryDownloadIndicatorHtml()}</h2><p class="inventory-muted">Create and issue outbound delivery notes.</p></div></div>
         <button class="mini-button delivery-close-button" data-close-delivery-modal title="Close" aria-label="Close"><img src="/assets/maintenance-icons/x.svg" alt=""></button>
       </div>
       <div data-delivery-modal-body>
@@ -11601,6 +11603,7 @@ function openDeliveryModal(note = null) {
   modal.addEventListener("input", handleDeliveryModalInput);
   modal.addEventListener("change", handleDeliveryModalChange);
   modal.addEventListener("keydown", handleDeliveryModalKeydown);
+  refreshDeliveryDownloadState();
   modal.addEventListener("focusin", event => {
     if (["projectInput", "deliveryProjectNoInput"].includes(event.target.id)) showDeliveryProjectOptions(event.target);
   });
@@ -11626,14 +11629,14 @@ function openDeliveryNoteViewModal(noteId) {
   modal.innerHTML = `
     <section class="pm-modal pm-lpo-modal delivery-view-modal" role="dialog" aria-modal="true" aria-labelledby="deliveryViewModalTitle">
       <div class="pm-modal-head">
-        <div><h2 id="deliveryViewModalTitle">Delivery Note ${escapeHtml(note.dnNo || "")}</h2><p>${escapeHtml(formatInventoryDate(note.date) || "—")} · ${escapeHtml(note.projectName || note.customerName || "—")}</p></div>
+        <div><h2 id="deliveryViewModalTitle">Delivery Note ${escapeHtml(note.dnNo || "")} ${deliveryDownloadIndicatorHtml()}</h2><p>${escapeHtml(formatInventoryDate(note.date) || "—")} · ${escapeHtml(note.projectName || note.customerName || "—")}</p></div>
         <div class="pm-lpo-modal-head-actions">${statusPill(deliveryNoteStatusLabel(note.status))}<button type="button" class="pm-close delivery-view-close" data-close-delivery-view aria-label="Close delivery note details"><img src="/assets/maintenance-icons/x.svg" alt=""></button></div>
       </div>
       <div class="pm-lpo-modal-body">
         <dl class="pm-lpo-details">${detail("Customer", note.customerName)}${detail("Project", note.projectName)}${note.projectNo ? detail("Project No.", note.projectNo) : ""}${detail("Contact Person", note.contactPerson)}${detail("Phone", note.phone)}${detail("Delivery Location", note.deliveryLocation)}</dl>
         <section class="pm-lpo-section"><div class="delivery-view-section-head"><h3>Item Details</h3><span>${(note.lines || []).length} item${(note.lines || []).length === 1 ? "" : "s"}</span></div><div class="pm-table-wrap"><table class="pm-table delivery-view-items"><thead><tr><th>#</th><th>Model No.</th><th>Description</th><th>Qty</th></tr></thead><tbody>${lines || `<tr><td colspan="4" class="pm-table-empty">No items.</td></tr>`}</tbody></table></div><div class="delivery-view-total"><span>Total Quantity</span><strong>${escapeHtml(String(sumDeliveryQty(note)))}</strong></div></section>
       </div>
-      <div class="pm-modal-actions">${deliveryNotePdfAvailable(note) ? `<button type="button" class="pm-secondary delivery-view-download" data-download-delivery-view><img src="/assets/maintenance-icons/download.svg" alt="">Download PDF</button>` : ""}<button type="button" class="pm-secondary" data-close-delivery-view>Close</button></div>
+      <div class="pm-modal-actions">${deliveryNotePdfAvailable(note) ? `<button type="button" class="pm-secondary delivery-view-download" data-download-delivery-view><img src="/assets/maintenance-icons/download.svg" alt=""><span data-delivery-download-label>Download PDF</span></button>` : ""}<button type="button" class="pm-secondary" data-close-delivery-view>Close</button></div>
     </section>`;
   document.body.appendChild(modal);
   modal.addEventListener("click", event => {
@@ -11644,6 +11647,7 @@ function openDeliveryNoteViewModal(noteId) {
     if (event.key === "Escape") modal.remove();
   });
   modal.querySelector("[data-close-delivery-view]")?.focus();
+  refreshDeliveryDownloadState();
 }
 
 function closeDeliveryModal() {
@@ -11654,6 +11658,7 @@ function refreshDeliveryModalForm() {
   const body = document.querySelector("[data-delivery-modal-body]");
   if (!body) return renderInventory();
   body.innerHTML = deliveryFormHtml(deliveryDraft);
+  refreshDeliveryDownloadState();
 }
 
 function showDeliveryReservationPopover(lineIndex, trigger) {
@@ -13406,12 +13411,36 @@ async function deleteDeliveryNote(deliveryNoteId) {
   toast("Delivery Note deleted");
 }
 
+function deliveryDownloadIndicatorHtml() {
+  return `<span class="po-save-indicator delivery-download-indicator ${deliveryDownloadPending ? '' : 'hidden'}" role="status" aria-live="polite"><span class="po-upload-spinner" aria-hidden="true"></span>Downloading…</span>`;
+}
+
+function refreshDeliveryDownloadState() {
+  document.querySelectorAll('.delivery-download-indicator').forEach(indicator => indicator.classList.toggle('hidden', !deliveryDownloadPending));
+  document.querySelectorAll('#downloadDraftPdfBtn, [data-download-delivery-view], [data-menu-action="download-delivery"]').forEach(button => {
+    button.disabled = deliveryDownloadPending;
+    button.setAttribute('aria-busy', String(deliveryDownloadPending));
+    const label = button.querySelector('[data-delivery-download-label]');
+    if (label) label.textContent = deliveryDownloadPending ? 'Downloading…' : 'Download PDF';
+    else if (button.dataset.menuAction === 'download-delivery') button.textContent = deliveryDownloadPending ? 'Downloading…' : 'Download';
+  });
+}
+
 async function downloadDeliveryPdf(note) {
+  if (deliveryDownloadPending || !note) return;
+  deliveryDownloadPending = true;
+  refreshDeliveryDownloadState();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
   try {
-    const blob = await api("/api/inventory/delivery-note-pdf", { method: "POST", body: JSON.stringify({ deliveryNote: note }) });
+    const blob = await api("/api/inventory/delivery-note-pdf", { method: "POST", body: JSON.stringify({ deliveryNote: note }), signal: controller.signal });
     downloadBlob(blob, `${safeFile(note.dnNo || "delivery-note")}.pdf`);
   } catch (error) {
-    toast(error.message || "Delivery Note PDF download failed.");
+    toast(error.name === 'AbortError' ? 'Delivery Note download timed out. Please try again.' : error.message || "Delivery Note PDF download failed.");
+  } finally {
+    clearTimeout(timeout);
+    deliveryDownloadPending = false;
+    refreshDeliveryDownloadState();
   }
 }
 
