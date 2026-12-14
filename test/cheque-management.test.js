@@ -41,10 +41,11 @@ test('editing a deposited cheque date to today restores Today Deposit', async ()
   assert.equal((await call('GET', '/api/cheques', alice)).body.records[0].status, 'Today Deposit');
 });
 
-function fixture() {
+function fixture(configuredCompanies) {
   let store = { records: [] };
   const deletedUploads = [];
   let settings = { users: [alice, bob, boss, { id: 'tech', name: 'Tech', role: 'MTS' }], chequeManagement: { companies: [{ id: 'one', name: 'Company One' }, { id: 'two', name: 'Company Two' }], staffReceivedUploads: true } };
+  if (configuredCompanies) settings.chequeManagement.companies = configuredCompanies;
   const api = createChequeManagement({
     read: async () => structuredClone(store),
     write: async value => { store = structuredClone(value); },
@@ -341,6 +342,8 @@ test('Staff and MTS can upload and edit their own received cheques only', async 
   assert.equal((await call('POST', '/api/cheques', alice, cheque('one', '456', 'Issued'))).status, 403);
   assert.equal((await call('GET', '/api/cheques', alice)).body.records[0].bankAccount, '12345');
   assert.equal((await call('PATCH', `/api/cheques/${created.body.record.id}`, alice, { party: 'Updated customer' })).status, 200);
+  assert.equal((await call('PATCH', `/api/cheques/${created.body.record.id}`, alice, { type: 'Received', party: 'Reviewed customer' })).status, 200);
+  assert.equal((await call('PATCH', `/api/cheques/${created.body.record.id}`, alice, { type: 'Issued' })).status, 403);
   assert.equal((await call('PATCH', `/api/cheques/${created.body.record.id}`, bob, { party: 'Other' })).status, 403);
   assert.equal((await call('PATCH', `/api/cheques/${created.body.record.id}`, mts, { party: 'Other' })).status, 403);
   const mtsCheque = await call('POST', '/api/cheques', mts, cheque('one', '456'));
@@ -374,6 +377,33 @@ test('received cheque cannot be filed under a company other than its payee', asy
   const response = await call('POST', '/api/cheques', alice, { ...cheque('two', 'PAYEE-1'), payee: 'Company One' });
   assert.equal(response.status, 400);
   assert.match(response.body.error, /Payee does not match/);
+});
+
+test('reviewed received cheques save with close printed payee names on create and edit', async () => {
+  const { call } = fixture([{ id: 'city', name: 'City way air conditioning systems installation contracting LLC' }]);
+  for (const [index, payee] of [
+    'Cityway Air Conditioning and Systems Installation Contracting L.L.C.',
+    'CITY WAY AIRCONDITIONING SYSTEMS INSTALLATION CONTRACTING LLC',
+    'Cityway Air Conditioning and Systems Installation',
+    'Cityway Air Conditioning Systems Instalation Contracting LLC'
+  ].entries()) {
+    const created = await call('POST', '/api/cheques', alice, { ...cheque('city', `REVIEW-${index}`), payee });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const edited = await call('PATCH', `/api/cheques/${created.body.record.id}`, alice, { payee });
+    assert.equal(edited.status, 200, JSON.stringify(edited.body));
+    assert.equal(edited.body.record.payee, payee);
+  }
+});
+
+test('approximate payee matching rejects unrelated and ambiguous companies', async () => {
+  const { call } = fixture([
+    { id: 'city', name: 'City way air conditioning systems installation contracting LLC' },
+    { id: 'other', name: 'Cityway Air Conditioning and Systems Installation LLC' }
+  ]);
+  for (const payee of ['Different Supplier LLC', 'Cityway Air Conditioning Systems Installation']) {
+    assert.equal((await call('POST', '/api/cheques', alice, { ...cheque('city', 'WRONG'), payee })).status, 400);
+  }
+  assert.equal((await call('GET', '/api/cheques', alice)).body.records.length, 0);
 });
 
 test('Admin assignment gives another login access without removing the uploader', async () => {

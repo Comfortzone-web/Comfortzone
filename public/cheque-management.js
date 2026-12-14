@@ -42,7 +42,19 @@
   const duplicateRecord = values => state.data?.records.find(row => row.id !== values.id && row.companyId === values.companyId && chequeNumberKey(row.chequeNo) && chequeNumberKey(row.chequeNo) === chequeNumberKey(values.chequeNo));
   const duplicateMessage = record => `Cheque ${record.chequeNo} is already recorded for this company. This upload was not saved.`;
   const notesWithWords = row => { const notes = String(row.notes || '').trim(); const words = String(row.amountWords || '').trim(); return words && !notes.includes(words) ? [notes, `Amount in words: ${words}`].filter(Boolean).join('\n') : notes; };
-  const request = async (path, options) => { const response = await fetch(path, { credentials: 'same-origin', ...options }); const body = await response.json().catch(() => ({})); if (!response.ok) { const error = new Error(body.error || 'Request failed'); error.code = body.code; error.status = response.status; throw error; } return body; };
+  const request = async (path, options) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), path.endsWith('/extract') ? 120000 : 60000);
+    try {
+      const response = await fetch(path, { credentials: 'same-origin', ...options, signal: controller.signal });
+      const body = await response.json().catch(() => { throw new Error('The server returned an incomplete response. Check the register before retrying.'); });
+      if (!response.ok) { const error = new Error(body.error || 'Request failed'); error.code = body.code; error.status = response.status; throw error; }
+      return body;
+    } catch (error) {
+      if (error.name === 'AbortError') throw new Error('The request timed out. Your edits are kept. Check the register before retrying the save.');
+      throw error;
+    } finally { clearTimeout(timer); }
+  };
   const notify = message => { state.notice = message; const target = root.querySelector('.chq-register-notice'); if (target) { target.textContent = message; target.hidden = !message; } };
   const chequeSearchText = row => {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(row.chequeDate || '') ? new Date(`${row.chequeDate}T00:00:00Z`) : null;
@@ -229,7 +241,7 @@
     const statusOptions = `${selectedStatus === 'Today Deposit' ? '<option value="Today Deposit" selected hidden>Today Deposit</option>' : ''}${['Pending', 'Deposited', 'Returned', 'Cancelled'].map(s => `<option ${selectedStatus === s ? 'selected' : ''}>${s}</option>`).join('')}`;
     const match = fresh && duplicateRecord(row);
     const duplicateNotice = match ? duplicateMessage(match) : state.modal.duplicateMessage;
-    const footerNotice = fresh && (duplicateNotice || state.modal.reviewMessage)
+    const footerNotice = (duplicateNotice || state.modal.reviewMessage)
       ? `<span class="chq-modal-footer-notice ${duplicateNotice ? 'duplicate' : 'review'}" role="alert">${esc(duplicateNotice || state.modal.reviewMessage)}</span>` : '';
     const footer = state.modal.confirmDelete
       ? `<span class="chq-delete-question">Delete cheque ${esc(row.chequeNo)} permanently?${state.modal.deleteError ? `<small role="alert">${esc(state.modal.deleteError)}</small>` : ''}</span><button type="button" data-cancel-delete ${state.busy ? 'disabled' : ''}>Cancel</button><button type="button" class="chq-confirm-delete" data-confirm-delete ${state.busy ? 'disabled' : ''}>${state.busy ? 'Deleting…' : 'Delete cheque'}</button>`
@@ -453,7 +465,8 @@
   }
   function formValues() { const container = root.querySelector('.chq-modal'); const result = {}; for (const field of container.querySelectorAll('[name]')) result[field.name] = field.value; if (result.chequeDate !== undefined) result.chequeDate = chequeStoredDate(result.chequeDate); return result; }
   async function saveCheque() {
-    if (state.busy) return;
+    if (state.busy || !state.modal) return;
+    const activeModal = state.modal;
     if (state.modal.issuedNotAllowed) return notify('Only Admin can upload issued cheques.');
     const values = state.modal.fresh || state.modal.editing ? formValues() : {};
     if ((state.modal.fresh || state.modal.editing) && (!/^\d{2}\/\d{2}\/\d{4}$/.test(root.querySelector('input[name="chequeDate"]')?.value.trim() || '') || !/^\d{4}-\d{2}-\d{2}$/.test(values.chequeDate))) return notify('Enter a valid cheque date as DD/MM/YYYY.');
@@ -461,28 +474,44 @@
     const existing = state.modal.fresh && duplicateRecord(values);
     if (existing) { state.modal.record = { ...original, ...values }; state.modal.duplicateMessage = duplicateMessage(existing); render(); notify(state.modal.duplicateMessage); return; }
     if (state.modal.fresh) state.modal.duplicateMessage = '';
+    if (state.modal.fresh || state.modal.editing) {
+      const missing = !['Received', 'Issued'].includes(values.type) ? 'Select the cheque type.'
+        : !state.data.companies.some(company => company.id === values.companyId) ? 'Select the company.'
+        : !values.chequeNo?.trim() ? 'Enter the cheque number.'
+        : !(Number(values.amount) > 0) ? 'Enter a valid amount.'
+        : !values.party?.trim() ? 'Enter the party name.' : '';
+      if (missing) { state.modal.record = { ...original, ...values }; state.modal.reviewMessage = missing; render(); return; }
+    }
     const selectedStatus = root.querySelector('#chqStatus')?.value || original.status;
     const statusChanged = !state.modal.fresh && selectedStatus !== original.status;
     const selectedAssigneeId = state.data.isAdmin ? root.querySelector('#chqAssignedTo')?.value : undefined;
     const assignmentChanged = !state.modal.fresh && selectedAssigneeId && selectedAssigneeId !== (original.assignedToId || original.uploadedById);
-    state.busy = true; state.modal.record = { ...original, ...values, ...(selectedAssigneeId ? { assignedToId: selectedAssigneeId } : {}) }; state.modal.pendingStatus = selectedStatus; render();
+    state.busy = true; state.modal.record = { ...original, ...values, ...(selectedAssigneeId ? { assignedToId: selectedAssigneeId } : {}) }; state.modal.pendingStatus = selectedStatus;
+    state.modal.reviewMessage = '';
+    const pendingUpload = state.pendingUploads.find(item => item.id === activeModal.pendingUploadId);
+    if (pendingUpload) pendingUpload.details = { ...activeModal.record };
+    render();
     try {
       let response;
-      if (state.modal.fresh) {
+      if (activeModal.fresh) {
         const body = new FormData(); body.append('record', JSON.stringify(values)); if (state.file) body.append('file', state.file);
         response = await request('/api/cheques', { method: 'POST', body });
       } else {
-        if (state.modal.editing || assignmentChanged) response = await request(`/api/cheques/${original.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, ...(selectedAssigneeId ? { assignedToId: selectedAssigneeId } : {}) }) });
+        if (activeModal.editing || assignmentChanged) response = await request(`/api/cheques/${original.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, ...(selectedAssigneeId ? { assignedToId: selectedAssigneeId } : {}) }) });
         if (statusChanged) response = await request(`/api/cheques/${original.id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: selectedStatus }) });
       }
-      if (state.modal.pendingUploadId) state.pendingUploads = state.pendingUploads.filter(item => item.id !== state.modal.pendingUploadId);
-      state.modal = null; state.file = null; state.notice = ''; await refresh();
+      if ((activeModal.fresh || activeModal.editing || assignmentChanged || statusChanged) && !response?.record?.id) throw new Error('The server did not confirm this save. Your edits are kept; check the register before retrying.');
+      if (response?.record) state.data.records = [response.record, ...state.data.records.filter(row => row.id !== response.record.id)];
+      if (activeModal.pendingUploadId) state.pendingUploads = state.pendingUploads.filter(item => item.id !== activeModal.pendingUploadId);
+      state.modal = null; state.file = null; state.notice = 'Cheque saved.';
+      // The save has completed. A separate register refresh must not hold the popup open.
+      refresh().catch(() => notify('Cheque saved. The register could not refresh; reload to update other cheques.'));
     } catch (error) {
       if (error.code === 'DUPLICATE_CHEQUE' && state.modal?.fresh) {
         state.modal.duplicateMessage = error.message;
         const pending = state.pendingUploads.find(item => item.id === state.modal.pendingUploadId);
         if (pending) { pending.stage = 'Duplicate'; pending.error = error.message; }
-      } else if (state.modal?.fresh) state.modal.reviewMessage = error.message;
+      } else if (state.modal === activeModal) state.modal.reviewMessage = error.message;
       notify(error.message);
     } finally { state.busy = false; render(); }
   }
@@ -550,6 +579,7 @@
     } catch (error) { if (state.modal === activeModal) { state.modal.extracting = false; render(); notify(error.message); } }
   }
   root.addEventListener('click', async event => {
+    if (state.busy) return;
     if (event.target.matches('[data-close-overlay]')) { state.modal = null; render(); return; }
     if (event.target.closest('[data-close-modal]')) { state.modal = null; render(); return; }
     if (event.target.closest('[data-discard-duplicate]')) return discardDuplicateUpload();

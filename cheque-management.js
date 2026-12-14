@@ -25,12 +25,32 @@ const companyNameKey = value => text(value).normalize('NFKC').toUpperCase().repl
 const companyNameWords = value => text(value).normalize('NFKC').toUpperCase()
   .replace(/AIR\s*CONDITIONING/g, 'AIR CONDITIONING')
   .replace(/A\s*\/\s*C/g, 'AC')
+  .replace(/\bL\s*[.]?\s*L\s*[.]?\s*C\b/g, 'LLC')
   .replace(/[^A-Z0-9]+/g, ' ')
-  .trim().split(/\s+/).filter(word => word && !['LLC', 'L L C', 'SP'].includes(word));
+  .trim().split(/\s+/).filter(word => word && !['LLC', 'SP', 'AND'].includes(word));
 const sameCompanyName = (configured, printed) => {
   if (companyNameKey(configured) === companyNameKey(printed)) return true;
   const expected = companyNameWords(configured);
   const actual = companyNameWords(printed);
+  const expectedKey = expected.join(''), actualKey = actual.join('');
+  // OCR often joins brand words or inserts "and" in a handwritten legal name.
+  if (expectedKey && expectedKey === actualKey) return true;
+  const shorter = expectedKey.length <= actualKey.length ? expected : actual;
+  const shorterKey = expectedKey.length <= actualKey.length ? expectedKey : actualKey;
+  const longerKey = expectedKey.length <= actualKey.length ? actualKey : expectedKey;
+  if (shorter.length >= 3 && shorterKey.length >= 12 && longerKey.startsWith(shorterKey)) return true;
+  // Accept a small OCR spelling error, retaining the distinctive brand prefix.
+  // companyMatches still rejects ambiguity between configured companies.
+  const allowance = Math.floor(Math.min(expectedKey.length, actualKey.length) * 0.06);
+  if (allowance && expectedKey.slice(0, 8) === actualKey.slice(0, 8) && Math.abs(expectedKey.length - actualKey.length) <= allowance) {
+    let previous = Array.from({ length: actualKey.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= expectedKey.length; i++) {
+      const current = [i];
+      for (let j = 1; j <= actualKey.length; j++) current[j] = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + (expectedKey[i - 1] === actualKey[j - 1] ? 0 : 1));
+      previous = current;
+    }
+    if (previous[actualKey.length] <= allowance) return true;
+  }
   // A longer printed legal name may extend the shorter name used in settings.
   return expected.length >= 3 && expected.every((word, index) => actual[index] === word);
 };
@@ -277,7 +297,7 @@ function createChequeManagement({ read, write, readSettings, writeSettings, save
         if (!visible(latest, user) || (!admin(user) && latest.type !== 'Received')) return failure(res, 403, 'Access denied');
         const next = { ...latest };
         if (body.type !== undefined) {
-          if (!admin(user)) return failure(res, 403, 'Only Admin can change cheque type');
+          if (!admin(user) && body.type !== latest.type) return failure(res, 403, 'Only Admin can change cheque type');
           if (!['Received', 'Issued'].includes(body.type)) return failure(res, 400, 'Invalid cheque type');
           next.type = body.type;
         }
