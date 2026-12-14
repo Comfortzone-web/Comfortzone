@@ -96,6 +96,28 @@ test("maintenance lifecycle and field access", async () => {
     assert.ok(summary.customers.some(item => item.name === customer.name));
     const planned = summary.visits.find(item => item.contractId === amc.result.id);
 
+    // An explicitly selected count drives the plan even if an older client sends
+    // the previous frequency. Editing an untouched plan must redistribute visits.
+    const variableAmc = await office("POST", "/api/maintenance/contracts", {
+      customerName: "Visit Plan Test", site: "Synthetic Site", startDate: "2026-01-01", endDate: "2026-12-31",
+      frequency: "Quarterly", visitsPerYear: 6, unitCount: 1
+    });
+    assert.equal(variableAmc.status, 201, JSON.stringify(variableAmc.result));
+    assert.equal(variableAmc.result.visitsPerYear, 6);
+    assert.equal(variableAmc.result.frequency, "Custom");
+    for (const count of [2, 4, 6, 8, 12]) {
+      const updated = await office("PUT", `/api/maintenance/contracts/${variableAmc.result.id}`, {
+        ...variableAmc.result, frequency: "Quarterly", visitsPerYear: count
+      });
+      assert.equal(updated.status, 200, JSON.stringify(updated.result));
+      assert.equal(updated.result.visitsPerYear, count);
+      const visits = (await office("GET", "/api/maintenance/summary")).result.visits
+        .filter(item => item.contractId === variableAmc.result.id).sort((a, b) => a.sequence - b.sequence);
+      assert.equal(visits.length, count);
+      const start = Date.parse('2026-01-01T12:00:00Z'), end = Date.parse('2026-12-31T12:00:00Z');
+      assert.deepEqual(visits.map(item => item.plannedDate), Array.from({ length: count }, (_, index) => new Date(start + (end - start) * index / count).toISOString().slice(0, 10)));
+    }
+
     const freeDraft = await office("POST", "/api/maintenance/schedules", { clientKey: "standalone-draft",
       customerName: "Standalone Sample", site: "Standalone Site", serviceDate: "2026-10-20",
       startTime: "09:00", endTime: "11:00", workType: "Preventive Maintenance", mode: "draft" });

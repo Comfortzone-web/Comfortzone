@@ -1361,7 +1361,7 @@
       ${formField("Contract Start", "startDate", start, "date", true)}${formField("Contract End", "endDate", end, "date", true)}
       ${formField("Contract Value (AED) Without VAT", "contractValue", item.contractValue || "", "number", false, 'min="0" step="0.01"')}
       <label class="maint-field"><span>Frequency *</span><select name="frequency">${["Monthly", "Quarterly", "Half-Yearly", "Custom"].map(value => `<option ${selected(item.frequency || "Quarterly", value)}>${value}</option>`).join("")}</select></label>
-      ${formField("Visits per Year", "visitsPerYear", item.visitsPerYear || 4, "number", true, `min="1" max="52" ${(item.frequency || "Quarterly") === "Custom" ? "" : "readonly"}`)}
+      <label class="maint-field"><span>Visits per Year *</span><select name="visitsPerYear" required>${item.visitsPerYear && ![2, 4, 6, 8, 12].includes(Number(item.visitsPerYear)) ? `<option value="${esc(item.visitsPerYear)}" selected hidden>${esc(item.visitsPerYear)} (existing)</option>` : ''}${[2, 4, 6, 8, 12].map(count => `<option value="${count}" ${selected(Number(item.visitsPerYear) || 4, count)}>${count}</option>`).join('')}</select></label>
       <label class="maint-field"><span>Status</span><select name="status">${["Active", "Paused", "Cancelled"].map(value => `<option ${selected(item.status || "Active", value)}>${value}</option>`).join("")}</select></label>
       ${formField("Number of AC Units", "unitCount", item.unitCount || 1, "number", true, 'min="1"')}
       </div><label class="maint-field"><span>Notes</span><textarea name="notes" rows="3">${esc(item.notes || "")}</textarea></label>
@@ -2237,7 +2237,11 @@
       const count = { Monthly: 12, Quarterly: 4, "Half-Yearly": 2 }[input.value];
       const visits = root.querySelector('#maintAmcForm [name="visitsPerYear"]');
       if (visits && count) visits.value = count;
-      if (visits) visits.readOnly = !!count;
+      return;
+    }
+    if (input.matches('#maintAmcForm [name="visitsPerYear"]')) {
+      const frequency = root.querySelector('#maintAmcForm [name="frequency"]');
+      if (frequency) frequency.value = ({ 2: "Half-Yearly", 4: "Quarterly", 12: "Monthly" })[Number(input.value)] || "Custom";
       return;
     }
     if (input.matches("[data-contract-file]")) {

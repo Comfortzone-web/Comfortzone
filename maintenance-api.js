@@ -331,9 +331,11 @@ function createMaintenanceApi(deps) {
     const startDate = trim(body.startDate, 10);
     const endDate = trim(body.endDate, 10);
     requireDateRange(startDate, endDate);
-    const frequency = ["Monthly", "Quarterly", "Half-Yearly", "Custom"].includes(body.frequency) ? body.frequency : "Custom";
-    const visitsPerYear = frequency === "Monthly" ? 12 : frequency === "Quarterly" ? 4 : frequency === "Half-Yearly" ? 2 : Number(body.visitsPerYear || 0);
+    let frequency = ["Monthly", "Quarterly", "Half-Yearly", "Custom"].includes(body.frequency) ? body.frequency : "Custom";
+    const frequencyCount = { Monthly: 12, Quarterly: 4, "Half-Yearly": 2 }[frequency];
+    const visitsPerYear = Object.hasOwn(body, "visitsPerYear") ? Number(body.visitsPerYear) : frequencyCount || 0;
     if (!Number.isInteger(visitsPerYear) || visitsPerYear < 1 || visitsPerYear > 52) fail("Visits per year must be between 1 and 52");
+    if (frequencyCount && frequencyCount !== visitsPerYear) frequency = ({ 2: "Half-Yearly", 4: "Quarterly", 12: "Monthly" })[visitsPerYear] || "Custom";
     const unitCount = Number(body.unitCount || 0);
     if (!Number.isInteger(unitCount) || unitCount < 1) fail("Enter the number of AC units");
     const site = trim(body.site, 200);

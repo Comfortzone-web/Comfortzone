@@ -30,7 +30,8 @@ test("AMC Register renders live contracts and keeps its controls connected", asy
     technicians: [], attendance: [], schedules: [], notifications: []
   };
   const listeners = {}, routes = [], exports = [], scroller = { scrollTop: 0 };
-  const root = { innerHTML: "", closest: () => scroller, querySelector: () => null, contains: () => false,
+  const amcFields = { frequency: { value: 'Half-Yearly' }, visitsPerYear: { value: '2' } };
+  const root = { innerHTML: "", closest: () => scroller, querySelector: selector => selector === '#maintAmcForm [name="frequency"]' ? amcFields.frequency : selector === '#maintAmcForm [name="visitsPerYear"]' ? amcFields.visitsPerYear : null, contains: () => false,
     addEventListener: (name, callback) => { listeners[name] = callback; } };
   const context = {
     document: { querySelector: () => root, createElement: () => ({ click() { exports.push(this.download); } }), body: { classList: { remove() {}, toggle() {} } }, scrollingElement: scroller,
@@ -129,6 +130,17 @@ test("AMC Register renders live contracts and keeps its controls connected", asy
   await click("close-drawer");
   await click("edit-amc", { id: "a1" });
   assert.match(root.innerHTML, /Edit AMC-2026-014/);
+  assert.match(root.innerHTML, /<select name="visitsPerYear" required>/);
+  for (const count of [2, 4, 6, 8, 12]) assert.match(root.innerHTML, new RegExp(`<option value="${count}"`));
+  assert.doesNotMatch(root.innerHTML, /<input name="visitsPerYear"/);
+  change('#maintAmcForm [name="visitsPerYear"]', '6');
+  assert.equal(amcFields.frequency.value, 'Custom');
+  change('#maintAmcForm [name="frequency"]', 'Monthly');
+  assert.equal(amcFields.visitsPerYear.value, 12);
+  change('#maintAmcForm [name="visitsPerYear"]', '2');
+  assert.equal(amcFields.frequency.value, 'Half-Yearly');
+  change('#maintAmcForm [name="visitsPerYear"]', '8');
+  assert.equal(amcFields.frequency.value, 'Custom');
   await click("close-drawer");
   await click("schedule-for-amc", { id: "a1" });
   assert.match(root.innerHTML, /New Maintenance Schedule/);
