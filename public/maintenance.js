@@ -1252,8 +1252,8 @@
     return `<label class="maint-field"><span>${esc(label)}${required ? " *" : ""}</span><input name="${name}" type="${type}" value="${esc(value)}" ${required ? "required" : ""} ${extra}></label>`;
   }
 
-  function drawerShell(title, body, actions) {
-    return `<div class="maint-overlay" data-action="close-drawer"><section class="maint-drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+  function drawerShell(title, body, actions, dismissOnBackdrop = true) {
+    return `<div class="maint-overlay"${dismissOnBackdrop ? ' data-action="close-drawer"' : ''}><section class="maint-drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <header><div><h2>${esc(title)}</h2><p>Comfort Zone AC Maintenance</p></div>${iconButton("x", "Close drawer", "close-drawer")}</header>
       <div class="maint-drawer-scroll">${body}</div><footer>${actions}</footer></section></div>`;
   }
@@ -1367,7 +1367,7 @@
       </div><label class="maint-field"><span>Notes</span><textarea name="notes" rows="3">${esc(item.notes || "")}</textarea></label>
       <div class="maint-form-section"><div><h3>Covered Units</h3><button type="button" class="maint-link" data-action="add-unit">+ Add Unit</button></div><div id="maintUnitRows">${rows}</div></div>
       </form>`;
-    return drawerShell(item.id ? `Edit ${item.number}` : "New AMC Contract", body, `<button class="maint-outline" data-action="close-drawer">Cancel</button><button class="maint-primary" data-action="save-amc">${icon("save")} Save AMC</button>`);
+    return drawerShell(item.id ? `Edit ${item.number}` : "New AMC Contract", body, `${item.id ? '' : '<button class="maint-outline" data-action="close-drawer">Cancel</button>'}<button class="maint-primary" data-action="save-amc">${icon("save")} Save AMC</button>`, !item.id);
   }
 
   function availability(technicianId, draft) {
@@ -2101,7 +2101,7 @@
 
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      if (state.drawer) { event.preventDefault(); closeDrawer(); }
+      if (state.drawer) { event.preventDefault(); if (state.drawer !== "amc" || !state.drawerId) closeDrawer(); }
       else if (state.page === "reports" && state.reportPreviewFileId) { state.reportPreviewFileId = ""; render(); }
       else if (state.page === "work-orders" && state.recordId && state.workOrderDetailMenu) { state.workOrderDetailMenu = false; render(); }
       else if (state.page === "work-orders" && !state.recordId && state.selectedWorkOrderId) { state.selectedWorkOrderId = null; render(); }
