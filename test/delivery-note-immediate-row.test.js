@@ -10,6 +10,28 @@ const end = app.indexOf('async function cancelDeliveryNote(', start);
 assert.ok(start >= 0 && end > start, 'Delivery Note save handler exists');
 const saveHandler = app.slice(start, end);
 
+test('edited Delivery Notes retain cleared contact details for draft, create and header rerenders', () => {
+  const collectStart = app.indexOf('function collectDeliveryDraft(status) {');
+  const collectEnd = app.indexOf('function fillCustomerDetails()', collectStart);
+  const fields = { '#contactInput': { value: '' }, '#phoneInput': { value: '' } };
+  const context = { deliveryDraft: { id: 'existing', contactPerson: 'Previous contact', phone: '0500000000',
+    date: '2026-12-14', lines: [{ modelNo: 'TEST', qtyGoingOut: 1 }] },
+    $: selector => fields[selector], parseInventoryDate: value => value };
+  vm.runInNewContext(app.slice(collectStart, collectEnd), context);
+  for (const collect of [context.collectDeliveryDraft, context.collectDeliveryHeaderDraft]) {
+    for (const status of ['Draft', 'Delivered']) {
+      const note = collect(status);
+      assert.equal(note.contactPerson, '');
+      assert.equal(note.phone, '');
+      assert.equal(note.status, status);
+      assert.equal(note.id, 'existing');
+    }
+  }
+  delete fields['#contactInput']; delete fields['#phoneInput'];
+  assert.equal(context.collectDeliveryDraft('Draft').contactPerson, 'Previous contact');
+  assert.equal(context.collectDeliveryHeaderDraft('Draft').phone, '0500000000');
+});
+
 function scenario(api) {
   const renders = [];
   const context = {
