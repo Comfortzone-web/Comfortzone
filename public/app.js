@@ -43,6 +43,7 @@ let purchaseSearchQuery = "";
 let purchaseSupplierSearchQuery = "";
 let purchaseUploadLoading = false;
 let purchaseSaveMode = "";
+let purchaseDownloadPending = false;
 let supplierDnUploadLoading = false;
 const supplierDnConfirmPending = new Set();
 let workflowUploadLoading = false;
@@ -1351,7 +1352,7 @@ async function showPurchaseOrders(screen = "form") {
   $("#inventorySubnav").classList.add("hidden");
   $("#salesDeskSubnav").classList.add("hidden");
   applySidebarSubnavVisibility();
-  $("#pageTitle").innerHTML = `Purchase Orders <span class="po-upload-spinner po-title-spinner ${purchaseUploadLoading ? "" : "hidden"}" aria-label="Uploading quotation"></span><span class="po-save-indicator hidden" role="status" aria-live="polite"><span class="po-upload-spinner" aria-hidden="true"></span><span data-po-save-status></span></span>`;
+  $("#pageTitle").innerHTML = `Purchase Orders <span class="po-upload-spinner po-title-spinner ${purchaseUploadLoading ? "" : "hidden"}" aria-label="Uploading quotation"></span><span class="po-save-indicator hidden" role="status" aria-live="polite"><span class="po-upload-spinner" aria-hidden="true"></span><span data-po-save-status></span></span><span class="po-save-indicator po-download-indicator ${purchaseDownloadPending ? "" : "hidden"}" role="status" aria-live="polite"><span class="po-upload-spinner" aria-hidden="true"></span>Downloading…</span>`;
   refreshPurchaseSaveState();
   $("#projectMeta").textContent = "Upload a quotation to auto-fill the PO form, or create a purchase order manually.";
   const needsInitialPurchase = !purchaseState;
@@ -1429,6 +1430,7 @@ function refreshPurchaseTitleSpinner() {
 }
 
 function refreshPurchaseSaveState() {
+  refreshPurchaseDownloadState();
   const indicator = document.querySelector(".po-save-indicator");
   if (indicator) {
     indicator.classList.toggle("hidden", !purchaseSaveMode);
@@ -1447,6 +1449,17 @@ function refreshPurchaseSaveState() {
     if (label) label.textContent = purchaseSaveMode === mode ? busyLabel : idleLabel;
     button.querySelector(".po-button-spinner")?.classList.toggle("hidden", purchaseSaveMode !== mode);
   }
+}
+
+function refreshPurchaseDownloadState() {
+  document.querySelector('.po-download-indicator')?.classList.toggle('hidden', !purchaseDownloadPending);
+  document.querySelectorAll('#poDownloadBtn, [data-menu-action="download-po"]').forEach(button => {
+    button.disabled = purchaseDownloadPending;
+    button.setAttribute('aria-busy', String(purchaseDownloadPending));
+    const label = button.querySelector('[data-po-download-label]');
+    if (label) label.textContent = purchaseDownloadPending ? 'Downloading…' : 'Download PDF';
+    else if (button.dataset.menuAction === 'download-po') button.textContent = purchaseDownloadPending ? 'Downloading…' : 'Download';
+  });
 }
 
 function refreshSupplierDnTitleSpinner() {
@@ -9449,7 +9462,7 @@ function purchaseSummaryHtml(po) {
         <button class="ghost-button" id="poSaveDraftBtn">${poIcon("save")}<span class="po-upload-spinner po-button-spinner hidden" aria-hidden="true"></span><span data-po-save-label>Save Draft</span></button>
         <button class="primary-button" id="poCreateBtn">${poIcon("clipboard")}<span class="po-upload-spinner po-button-spinner hidden" aria-hidden="true"></span><span data-po-save-label>Create Purchase Order</span></button>
       `}
-      <button class="ghost-button" id="poDownloadBtn">${poIcon("download")}<span>Download PDF</span></button>
+      <button class="ghost-button" id="poDownloadBtn" ${purchaseDownloadPending ? 'disabled aria-busy="true"' : ''}>${poIcon("download")}<span data-po-download-label>${purchaseDownloadPending ? 'Downloading…' : 'Download PDF'}</span></button>
     </div>
   `;
 }
@@ -12775,14 +12788,23 @@ async function deletePurchaseOrder(orderId) {
 }
 
 async function downloadPurchasePdf(order) {
+  if (purchaseDownloadPending) return;
   if (!order || order.status !== "Created" || !order.poNo) {
     return alert("Create the Purchase Order first, then download PDF.");
   }
+  purchaseDownloadPending = true;
+  refreshPurchaseDownloadState();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
   try {
-    const blob = await api("/api/purchase-orders/pdf", { method: "POST", body: JSON.stringify({ order }) });
+    const blob = await api("/api/purchase-orders/pdf", { method: "POST", body: JSON.stringify({ order }), signal: controller.signal });
     downloadBlob(blob, `${safeFile(`${order.poNo}-${order.supplierName || "Supplier"}`)}.pdf`);
   } catch (error) {
-    toast(error.message || "Purchase Order PDF download failed.");
+    toast(error.name === 'AbortError' ? 'Purchase Order download timed out. Please try again.' : error.message || "Purchase Order PDF download failed.");
+  } finally {
+    clearTimeout(timeout);
+    purchaseDownloadPending = false;
+    refreshPurchaseDownloadState();
   }
 }
 
