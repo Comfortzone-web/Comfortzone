@@ -53,6 +53,42 @@ test("AMC save shows the confirmed record without waiting for the summary refres
   finishRefresh();
 });
 
+test("changing AMC visit count replaces the visible schedule before background refresh finishes", async () => {
+  const original = { id: "amc-count", number: "AMC-COUNT", customerId: "customer", customerName: "Count Customer", site: "Test Site",
+    status: "Active", startDate: "2026-01-01", endDate: "2026-12-31", visitsPerYear: 4, unitCount: 1, units: [] };
+  const savedVisits = Array.from({ length: 6 }, (_, index) => ({ id: `new-${index}`, contractId: original.id, sequence: index + 1,
+    plannedDate: `2026-${String(index * 2 + 1).padStart(2, '0')}-01`, status: "Planned", workOrderId: "" }));
+  const summary = { contracts: [original], customers: [{ id: 'customer', name: 'Count Customer' }], visits: [{ id: 'old', contractId: original.id,
+    sequence: 1, plannedDate: '2026-01-15', status: 'Planned' }], workOrders: [], reports: [], files: [], activity: [], technicians: [], attendance: [], schedules: [], notifications: [] };
+  const form = { values: { ...original, visitsPerYear: '6' }, querySelector: () => null, querySelectorAll: () => [] };
+  const listeners = {}, button = { innerHTML: 'Save AMC', isConnected: true };
+  const root = { innerHTML: '', closest: () => ({ scrollTop: 0 }), contains: () => false, querySelectorAll: () => [],
+    querySelector: selector => selector === '#maintAmcForm' ? form : selector === '[data-action="save-amc"]' ? button : null,
+    addEventListener: (name, callback) => { listeners[name] = callback; } };
+  let loaded = false, finishRefresh;
+  const context = { document: { querySelector: () => root, activeElement: null, scrollingElement: { scrollTop: 0 },
+    body: { classList: { remove() {}, toggle() {} } }, addEventListener() {} }, window: { scrollY: 0, scrollTo() {}, showMaintenance() {} },
+    fetch: async (_url, options = {}) => {
+      if (options.method === 'PUT') return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ ...original, visitsPerYear: 6, visits: savedVisits }) };
+      if (loaded) await new Promise(resolve => { finishRefresh = resolve; });
+      loaded = true;
+      return { ok: true, headers: { get: () => 'application/json' }, json: async () => summary };
+    }, FormData: class { constructor(element) { this.values = element.values; } entries() { return Object.entries(this.values)[Symbol.iterator](); } },
+    Date, Intl, CSS: { escape: value => value }, setTimeout };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/maintenance-billing.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/maintenance.js'), 'utf8'), context);
+  await context.window.maintenanceModule.open('amc');
+  const click = (action, values = {}) => listeners.click({ target: { dataset: { action, ...values }, classList: { contains: () => false }, closest() { return this; } } });
+  await click('edit-amc', { id: original.id });
+  await click('save-amc');
+  await click('contract-tab', { tab: 'Service Schedule' });
+  assert.match(root.innerHTML, /Visit 6/);
+  assert.match(root.innerHTML, /01\/11\/2026/);
+  assert.doesNotMatch(root.innerHTML, /15\/01\/2026/);
+  assert.equal(typeof finishRefresh, 'function');
+  finishRefresh();
+});
+
 test("editing an AMC immediately updates linked work orders and reports", async () => {
   const original = { id: "amc-1", number: "AMC-1", customerId: "old-customer", customerName: "Old Villa", site: "Old Site",
     status: "Active", startDate: "2026-01-01", endDate: "2026-12-31", visitsPerYear: 4, unitCount: 1, units: [] };

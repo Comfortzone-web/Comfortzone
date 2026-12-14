@@ -1592,9 +1592,12 @@
         phone: fields.phone, email: fields.email } : undefined };
     await whileSaving("save-amc", async () => { try {
       const previous = contract(state.drawerId);
-      const item = await request(state.drawerId ? `/api/maintenance/contracts/${encodeURIComponent(state.drawerId)}` : "/api/maintenance/contracts",
+      const { visits: savedVisits, ...item } = await request(state.drawerId ? `/api/maintenance/contracts/${encodeURIComponent(state.drawerId)}` : "/api/maintenance/contracts",
         { method: state.drawerId ? "PUT" : "POST", body: JSON.stringify(body) });
       upsert("contracts", item);
+      if (Array.isArray(savedVisits)) state.data.visits = [
+        ...state.data.visits.filter(visit => visit.contractId !== item.id), ...savedVisits
+      ];
       if (fields.customerId === "__new__") upsert("customers", { id: item.customerId, name: item.customerName,
         contact: fields.contact || "", phone: fields.phone || "", email: fields.email || "" });
       if (previous && (previous.customerName !== item.customerName || previous.site !== item.site)) {

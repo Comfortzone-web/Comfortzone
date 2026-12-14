@@ -105,6 +105,7 @@ test("maintenance lifecycle and field access", async () => {
     assert.equal(variableAmc.status, 201, JSON.stringify(variableAmc.result));
     assert.equal(variableAmc.result.visitsPerYear, 6);
     assert.equal(variableAmc.result.frequency, "Custom");
+    assert.equal(variableAmc.result.visits.length, 6);
     for (const count of [2, 4, 6, 8, 12]) {
       const updated = await office("PUT", `/api/maintenance/contracts/${variableAmc.result.id}`, {
         ...variableAmc.result, frequency: "Quarterly", visitsPerYear: count
@@ -114,6 +115,7 @@ test("maintenance lifecycle and field access", async () => {
       const visits = (await office("GET", "/api/maintenance/summary")).result.visits
         .filter(item => item.contractId === variableAmc.result.id).sort((a, b) => a.sequence - b.sequence);
       assert.equal(visits.length, count);
+      assert.deepEqual(updated.result.visits.slice().sort((a, b) => a.sequence - b.sequence), visits);
       const start = Date.parse('2026-01-01T12:00:00Z'), end = Date.parse('2026-12-31T12:00:00Z');
       assert.deepEqual(visits.map(item => item.plannedDate), Array.from({ length: count }, (_, index) => new Date(start + (end - start) * index / count).toISOString().slice(0, 10)));
     }

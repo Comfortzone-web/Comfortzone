@@ -1013,7 +1013,7 @@ function createMaintenanceApi(deps) {
             store.visits.push({ id: random(), contractId: item.id, sequence: index + 1, plannedDate, status: "Planned", workOrderId: "" });
           });
           addActivity(store, "contract", item.id, user.name, `${item.number} created with ${item.visitsPerYear} planned visits`);
-          return item;
+          return { ...item, visits: store.visits.filter(visit => visit.contractId === item.id) };
         });
         return send(res, 201, contract);
       }
@@ -1062,7 +1062,7 @@ function createMaintenanceApi(deps) {
             }
           }
           addActivity(store, "contract", contract.id, user.name, `${contract.number} updated`);
-          return contract;
+          return { ...contract, visits: store.visits.filter(visit => visit.contractId === contract.id) };
         });
         return send(res, 200, result);
       }
