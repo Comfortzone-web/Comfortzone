@@ -9958,7 +9958,7 @@ async function deliveryNotePdfBuffer(payload) {
       doc.font("DeliveryInter").fontSize(8.3);
       const description = String(line.description || "");
       const descriptionHeight = description ? doc.heightOfString(description, { width: itemTextW, lineGap: 1 }) : 0;
-      return Math.max(43, 13 + modelHeight + (description ? 2 + descriptionHeight : 0));
+      return Math.max(39, 11 + modelHeight + (description ? 2 + descriptionHeight : 0));
     };
     const drawLine = (line, index, rowY, height) => {
       doc.rect(tableX, rowY, tableW, height).fillAndStroke("#ffffff", rule);
@@ -9994,7 +9994,7 @@ async function deliveryNotePdfBuffer(payload) {
     const lines = dn.lines || [];
     let pageIndex = 0;
     let tableStart = drawHeaderBlock(pageIndex);
-    if (tableStart + 28 + 43 > tableBottomY) {
+    if (tableStart + 28 + 39 > tableBottomY) {
       doc.addPage({ size: "A4", margin: 0 });
       pageIndex += 1;
       tableStart = drawHeaderBlock(pageIndex);
