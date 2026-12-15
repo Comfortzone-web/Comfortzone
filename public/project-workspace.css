@@ -55,6 +55,12 @@
 .pw-filter-tabs b { padding: 1px 3px; border-radius: 3px; background: #edf2fa; }
 .pw-filter-tabs .active { border-bottom: 2px solid #1766ed; color: #075ee7; }
 .pw-search, .pw-doc-filters { display: flex; gap: 6px; margin: 8px 0; }
+.pw-doc-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.pw-card .pw-doc-toolbar h3 { flex: none; margin: 0; }
+.pw-doc-toolbar .pw-doc-filters { align-items: center; justify-content: flex-end; flex-wrap: wrap; margin: 0 0 0 auto; }
+.pw-workspace .pw-doc-toolbar input { width: 190px; }
+.pw-workspace .pw-doc-toolbar select { width: 155px; }
+.pw-doc-toolbar button { flex: none; white-space: nowrap; }
 .pw-search > button { display: grid; place-items: center; width: 30px; padding: 5px; flex: none; }
 .pw-workspace input,
 .pw-workspace select,
@@ -333,6 +339,8 @@ body:has(#salesDeskView:not(.hidden) .pw-workspace) #viewActions img { width: 15
   body:has(#salesDeskView:not(.hidden) .pw-workspace) #viewActions .quotation-search { flex: 1 1 100%; width: 100%; min-width: 0; }
 }
 @media (max-width: 760px) {
+  .pw-doc-toolbar .pw-doc-filters { width: 100%; }
+  .pw-workspace .pw-doc-toolbar input, .pw-workspace .pw-doc-toolbar select { flex: 1 1 120px; width: auto; min-width: 120px; }
   .pw-workspace { display: flex; flex-direction: column; height: auto; min-height: 0; }
   .pw-sidebar { max-height: 240px; border-right: 0; border-bottom: 1px solid #dbe5f5; }
   .pw-projects { max-height: 150px; }
