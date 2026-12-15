@@ -17,7 +17,7 @@ let textCalls = [];
 let imageCalls = [];
 class RecordingPdf extends PDFDocument {
   text(value, x, y, options) {
-    textCalls.push({ value: String(value), x, y, options });
+    textCalls.push({ value: String(value), x, y, options, fontSize: this._fontSize });
     return super.text(value, x, y, options);
   }
 
@@ -72,7 +72,8 @@ test("delivery challan aligns heading and detail columns, and expands for long v
     assert.ok(images.includes("letterhead-full.jpg"));
     const pageCount = (buffer.toString("latin1").match(/\/Type \/Page\b/g) || []).length;
     assert.equal(images.filter(image => image === "quotation-footer.jpg").length, pageCount);
-    assert.equal(calls.find(call => call.value === "DELIVERY CHALLAN").y, 136);
+    assert.equal(calls.find(call => call.value === "DELIVERY CHALLAN").y, 134);
+    assert.equal(calls.find(call => call.value === "DELIVERY CHALLAN").fontSize, 20);
     assert.equal(calls.find(call => call.value === "Challan Date").x, 308);
     assert.deepEqual(calls.filter(call => call.value === ":").map(call => call.x), [414, 414, 414]);
     assert.equal(calls.find(call => call.value.startsWith("Warehouse VRV Replacement")).x, 422);

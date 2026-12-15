@@ -9897,8 +9897,10 @@ async function deliveryNotePdfBuffer(payload) {
 
       const titleX = 280;
       const titleW = pageWidth - titleX - 39;
-      doc.fillColor(ink).font("DeliveryInterSemiBold").fontSize(17)
-        .text("DELIVERY CHALLAN", titleX, 136, { width: titleW, align: "right" });
+      // PDF points: +3pt equals +4 CSS px. Lift the larger capitals to align
+      // visually with the company name on the left.
+      doc.fillColor(ink).font("DeliveryInterSemiBold").fontSize(20)
+        .text("DELIVERY CHALLAN", titleX, 134, { width: titleW, align: "right" });
       doc.fillColor(muted).font("DeliveryInterSemiBold").fontSize(9)
         .text(`Delivery Challan# ${deliveryChallanNo(dn.dnNo)}`, titleX, 164, { width: titleW, align: "right" });
 
