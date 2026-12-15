@@ -7,6 +7,14 @@ const received = order => order?.paymentTrackingVersion === 2
   : num(order?.paymentReceived);
 function createProjectWorkspace(d) {
   let queue = Promise.resolve();
+  async function referenceOptions(project,visible,user){
+    if(!key(project.customer))return {quotations:[],selections:[]};
+    const quotations=visible.quotations.filter(q=>(q.no||q.quotationNo)&&key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id));
+    const workflows=d.listProjects?await d.listProjects('',false,user):[];
+    const selections=workflows.filter(p=>key(p.customer)===key(project.customer)&&p.selectionNumber).map(p=>({id:p.id,no:p.selectionNumber,project:p.project||p.title||''}));
+    for(const q of quotations){const no=q.dxSelectionNumber||q.selectionNo;if(no&&!selections.some(p=>key(p.no)===key(no)))selections.push({id:'',no,project:q.project||''});}
+    return {quotations:quotations.map(q=>({id:q.id,no:q.no||q.quotationNo,project:q.project||'',selectionNo:q.dxSelectionNumber||q.selectionNo||''})),selections};
+  }
   async function run(req,res,url,user) {
     const match = url.pathname.match(/^\/api\/project-workspace\/([^/]+)(?:\/(.*))?$/);
     if (!match) return;
@@ -15,10 +23,10 @@ function createProjectWorkspace(d) {
     if (!project || !visible.projects.some(p => p.id === project.id) || !['admin','staff'].includes(key(user.role))) return d.send(res,404,{error:'Project not found'});
     const part = match[2] || 'overview', w = project.workspace || {}, editable = key(user.role) === 'admin' || d.salesProjectAssignedTo(project,user);
     const order = visible.orderBook.find(o => o.id === w.orderId || project.orderBookNo && key(o.orderNo) === key(project.orderBookNo) || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer));
-    const quote = visible.quotations.filter(q => q.salesProjectId === project.id || q.id === w.quotationId).sort((a,b) => String(b.updatedAt || b.date).localeCompare(String(a.updatedAt || a.date)))[0];
+    const quote = visible.quotations.find(q=>q.id===w.quotationId) || visible.quotations.filter(q => q.salesProjectId === project.id).sort((a,b) => String(b.updatedAt || b.date).localeCompare(String(a.updatedAt || a.date)))[0];
     const costing = ['costing','overview','links'].includes(part) ? await d.readCostingSheets() : null;
     const sheets = costing ? costing.sheets.filter(s => key(user.role) === 'admin' || d.staffOwns(s,user)) : [];
-    const sheet = sheets.find(s => s.id === w.costingSheetId || quote?.sourceCostingSheetId === s.id);
+    const sheet = w.costingSheetId ? sheets.find(s=>s.id===w.costingSheetId) : sheets.find(s=>s.id===quote?.sourceCostingSheetId);
     const costingRestricted = !!(w.costingSheetId || quote?.sourceCostingSheetId) && !sheet;
     if(part==='costing'&&costingRestricted)return d.send(res,403,{error:'You do not have access to the linked costing sheet'});
     const rows = (project.boq || []).map((b,index) => {
@@ -65,7 +73,7 @@ function createProjectWorkspace(d) {
       if(part==='links') return d.send(res,200,{orders:visible.orderBook.filter(o=>(!o.projectNo||key(o.projectNo)===key(project.projectNo))&&key(o.customer)===key(project.customer)),sheets:sheets.filter(s=>key(s.customer)===key(project.customer)).map(s=>({id:s.id,title:s.title,customer:s.customer})),quotes:visible.quotations.filter(q=>key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)).map(q=>({id:q.id,no:q.no}))});
       if(part==='costing')return d.send(res,200,{rows,totalCost,totalSale,totalOverride:totalOverride??null,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable});
       if(part==='boq')return d.send(res,200,{rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))});
-      if(part==='order')return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null});
+      if(part==='order')return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:await referenceOptions(project,visible,user),editable});
       if(part==='documents')return d.send(res,200,{documents:docs});
       const {linkedOrderPayment,workspace,...safeProject}=visible.projects.find(p=>p.id===project.id);
       return d.send(res,200,{project:safeProject,order:order?{orderNo:order.orderNo,date:order.date,supplier:order.supplier,orderValue:order.orderValue,paymentReceived:received(order)}:null,totalCost:costingRestricted?null:totalCost,totalSale:costingRestricted?null:totalSale,margin:costingRestricted||totalCost==null||totalSale==null?null:margin(totalSale,totalCost),boq,documentCount:docs.length,editable});
@@ -113,7 +121,21 @@ function createProjectWorkspace(d) {
         const target=store.orderBook.find(o=>o.id===order.id);if(target.paymentTrackingVersion!==2){target.legacyPaymentReceived=num(target.paymentReceived);target.paymentTrackingVersion=2;}
         if(body.payment) {const p=body.payment; if(!Number.isFinite(Number(p.amount))||Number(p.amount)<=0||!['Received','Pending'].includes(p.status))return d.send(res,400,{error:'Enter a valid payment and status'});const entry={id:p.id||crypto.randomUUID(),date:String(p.date||''),amount:Number(p.amount),status:p.status,method:String(p.method||''),remarks:String(p.remarks||''),invoiceNo:String(p.invoiceNo||''),updatedBy:user.name};target.payments=[...(target.payments||[]).filter(x=>x.id!==entry.id),entry];}
         if(body.invoice)target.invoices=[...(target.invoices||[]),{...body.invoice,id:crypto.randomUUID(),paymentConfirmed:false}];
-        for(const field of ['quotationNo','selectionNo'])if(body[field]!==undefined)target[field]=String(body[field]);
+        if(body.quotationNo!==undefined||body.selectionNo!==undefined){
+          const choices=await referenceOptions(project,visible,user);
+          if(body.quotationNo!==undefined){
+            const no=String(body.quotationNo).trim(),selected=choices.quotations.find(q=>body.quotationId?q.id===body.quotationId:key(q.no)===key(no));
+            if(body.quotationId&&(!selected||key(selected.no)!==key(no))||!selected&&no&&visible.quotations.some(q=>key(q.no||q.quotationNo)===key(no)))return d.send(res,400,{error:'Select a quotation belonging to this customer and project'});
+            target.quotationNo=selected?.no||no;
+            if(selected)w.quotationId=selected.id;else delete w.quotationId;
+          }
+          if(body.selectionNo!==undefined){
+            const no=String(body.selectionNo).trim(),selected=choices.selections.find(p=>body.selectionId?p.id===body.selectionId:key(p.no)===key(no));
+            if(body.selectionId&&(!selected||key(selected.no)!==key(no)))return d.send(res,400,{error:'Select a selection belonging to this customer'});
+            target.selectionNo=selected?.no||no;target.selectionWorkflowId=selected?.id||'';
+          }
+        }
+        if(body.supplier!==undefined)target.supplier=String(body.supplier).trim().slice(0,200);
         target.paymentReceived=received(target);
       } else if(part==='documents') {
         const file=docs.find(f=>f.id===body.id);if(!file)return d.send(res,404,{error:'Document not found'});

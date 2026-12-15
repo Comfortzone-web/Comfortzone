@@ -238,6 +238,22 @@
 .pw-workspace .pw-save-status button { min-height: 22px; padding: 2px 6px; font-size: 11px; }
 @keyframes pw-saving { to { transform: rotate(360deg); } }
 .pw-costing .pw-costing-help { margin: 8px 0 0; }
+.pw-order-fields { gap: 12px 10px; }
+.pw-order-fields label { font-weight: 500; line-height: 15px; }
+.pw-order-fields input { color: #173251; font-size: 12px; font-weight: 400; }
+.pw-order-fields input[readonly] { background: #f8faff; font-weight: 500; }
+.pw-order-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pw-order-status { display: flex; align-items: center; box-sizing: border-box; min-height: 30px; padding: 4px 8px; border: 1px solid #d5e1f3; border-radius: 5px; background: #f8faff; }
+.pw-reference { position: relative; min-width: 0; }
+.pw-reference input { padding-right: 30px; }
+.pw-workspace .pw-reference > button { position: absolute; top: 1px; right: 1px; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; background: transparent; }
+.pw-reference-options { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 8; max-height: 180px; overflow: auto; padding: 4px; border: 1px solid #d5e1f3; border-radius: 5px; background: #fff; box-shadow: 0 4px 14px #10244914; }
+.pw-reference-options[hidden], .pw-reference-options [hidden] { display: none; }
+.pw-workspace .pw-reference-options button { display: block; width: 100%; min-height: 30px; padding: 6px 8px; border: 0; text-align: left; }
+.pw-reference-options button:hover, .pw-reference-options button:focus-visible, .pw-reference-options button[aria-selected=true] { background: #eaf3ff; }
+.pw-reference-options strong { font-size: 12px; font-weight: 500; }
+.pw-reference-options small { display: block; margin-top: 2px; overflow: hidden; color: #687d9b; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.pw-reference-options [data-pw-reference-empty] { padding: 7px; color: #687d9b; font-size: 11px; line-height: 1.4; }
 .pw-workspace th:nth-last-child(2), .pw-workspace td:nth-last-child(2) { font-variant-numeric: tabular-nums; }
 .pw-category { padding: 3px 5px; border-radius: 4px; background: #eef2ff; font-size: 10px; }
 .pw-file-type { display: inline-block; min-width: 22px; margin: 0 4px; color: #42699b; font-size: 9px; }

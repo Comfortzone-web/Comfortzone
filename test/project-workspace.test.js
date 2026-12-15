@@ -78,3 +78,31 @@ test('autosave rejects stale BOQ mapping and invalid prices',async()=>{
  assert.equal(f.store().projects[0].workspace.costingDraft,undefined);
  assert.equal(f.costing().sheets.length,0);
 });
+
+
+test('order references list only the current customer and save supplier and selected records',async()=>{
+ const f=fixture();f.store().quotations=[{id:'q1',no:'Q-1',customer:'Customer',selectionNo:'SEL-Q',project:'Project One'},{id:'q2',no:'Q-OTHER',customer:'Other Customer'}];
+ let requestedUser;f.deps.listProjects=async(query,hidden,user)=>{requestedUser=user;return [{id:'s1',selectionNumber:'SEL-1',customer:'Customer',project:'Project One'},{id:'s2',selectionNumber:'SEL-OTHER',customer:'Other Customer'}];};
+ const before=(await f.call('order')).body;
+ assert.deepEqual(before.references.quotations.map(q=>q.no),['Q-1']);assert.deepEqual(before.references.selections.map(p=>p.no),['SEL-1','SEL-Q']);assert.equal(requestedUser.id,'admin');
+ assert.equal((await f.call('order',{quotationNo:'Q-1',quotationId:'q1',selectionNo:'SEL-1',selectionId:'s1',supplier:'Daikin Middle East FZE'})).status,200);
+ const order=(await f.call('order')).body.order;assert.equal(order.quotationNo,'Q-1');assert.equal(order.selectionNo,'SEL-1');assert.equal(order.selectionWorkflowId,'s1');assert.equal(order.supplier,'Daikin Middle East FZE');assert.equal(f.store().projects[0].workspace.quotationId,'q1');assert.equal(order.paymentReceived,300);
+ assert.equal((await f.call('order',{quotationNo:'Q-OTHER',quotationId:'q2'})).status,400);
+ assert.equal((await f.call('order',{selectionNo:'SEL-OTHER',selectionId:'s2'})).status,400);
+});
+
+test('order reference text can be entered manually and cleared',async()=>{
+ const f=fixture();
+ await f.call('order',{quotationNo:'Manual Quotation',selectionNo:'Manual Selection',supplier:'Manual Supplier'});
+ let order=(await f.call('order')).body.order;assert.equal(order.quotationNo,'Manual Quotation');assert.equal(order.selectionNo,'Manual Selection');assert.equal(order.supplier,'Manual Supplier');
+ await f.call('order',{quotationNo:'',selectionNo:'',supplier:''});
+ order=(await f.call('order')).body.order;assert.equal(order.quotationNo,'');assert.equal(order.selectionNo,'');assert.equal(order.supplier,'');assert.equal(order.orderValue,1050);assert.equal(order.paymentReceived,300);
+});
+
+test('choosing a quotation retains saved project prices and honors the explicit quotation',async()=>{
+ const f=fixture();await f.call('costing',{rows:[{cost:100,selling:200}]});const sheetId=f.store().projects[0].workspace.costingSheetId;
+ f.costing().sheets.unshift({id:'quote-sheet',customer:'Customer',rows:[{model:'MODEL',increasedFinalPrice:999,sellingPrice:2000}]});
+ f.store().quotations=[{id:'chosen',no:'Q-CHOSEN',customer:'Customer',sourceCostingSheetId:'quote-sheet',date:'2025-01-01'},{id:'newer',no:'Q-NEWER',customer:'Customer',salesProjectId:'p',date:'2026-01-01'}];
+ await f.call('order',{quotationNo:'Q-CHOSEN',quotationId:'chosen'});
+ const result=(await f.call('costing')).body;assert.equal(result.sheetId,sheetId);assert.equal(result.rows[0].cost,100);assert.equal(result.totalSale,400);assert.equal(f.store().projects[0].workspace.quotationId,'chosen');
+});

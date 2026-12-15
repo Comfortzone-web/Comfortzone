@@ -3080,6 +3080,8 @@ function normalizeSalesItem(collection, input, store) {
       legacyPaymentReceived: base.paymentTrackingVersion === 2 ? Number(base.legacyPaymentReceived || 0) : paymentReceived - payments.filter(p=>p.status==='Received').reduce((s,p)=>s+Number(p.amount||0),0),
       quotationNo: cleanCell(base.quotationNo || ''),
       selectionNo: cleanCell(base.selectionNo || ''),
+      selectionWorkflowId: cleanCell(base.selectionWorkflowId || ''),
+      supplier: cleanCell(base.supplier || ''),
       timeline
     };
   }
@@ -3929,7 +3931,7 @@ const chequeManagementApi = createChequeManagement({
   readSettings, writeSettings, saveUpload: savePrivateChequeUpload, readUpload: readPrivateChequeUpload, deleteUpload: deletePrivateChequeUpload, send, readJson, collect, parseMultipart, callOpenAIJson
 });
 
-const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer});
+const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer,listProjects});
 async function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if(url.pathname==='/api/administration/cron')return administrationApi.cron(req,res);

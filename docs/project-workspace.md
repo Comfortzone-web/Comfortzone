@@ -10,6 +10,10 @@ Workspace metadata is stored on the existing Sales CRM project (`workspace`). `/
 
 BOQ model and quantity come from the project. New costs use the Price List; saved costs are retained in one linked canonical costing sheet. Selling prices can come from a linked quotation, individual manual prices or a manually entered total. Quotation totals respect manual subtotal and discount. Gross margin excludes VAT. Missing prices remain explicit. A total selling override is allocated proportionally to cost, or quantity when total cost is zero. Costing changes autosave after a short typing pause and when switching tabs/projects. The compact indicator shows Saving, Saved, or Not saved with Retry. Incomplete entries are retained in `workspace.costingDraft`; missing values remain null and only complete pricing updates the canonical sheet. Saves are serialized per project on the client, use captured project IDs, and do not replace newer edits or the focused input. Pending changes are flushed when the page is hidden; leaving while edits remain unsaved uses the standard browser protection.
 
+## Order Book references
+
+The first row shows Order No., Order Date and Order Status. The second row contains editable Quotation No., Selection No. and Supplier fields. Quotation and selection inputs support both typed references and scrollable customer-specific choices from records the login can access. Save References stores all three fields, including cleared values, and records selected quotation/workflow links. Existing saved project cost prices take priority when choosing a quotation. Order Book linking is managed through the existing Edit Project form.
+
 ## Payments
 
 Tracking version 2 preserves historical displayed receipts as `legacyPaymentReceived`. Only register entries explicitly marked Received increase receipts. Pending entries and new invoice uploads do not. Both Projects and the original Order Book use the same underlying order and calculation. Historical invoice-based receipts are preserved once when old orders are read. Production data files are excluded from source commits.
