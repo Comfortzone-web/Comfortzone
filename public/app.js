@@ -11242,8 +11242,20 @@ function nextReturnDeliveryNoForDisplay() {
   return `RDN-${String(highest + 1).padStart(4, "0")}`;
 }
 
-function returnSourceOptions(selected = "") {
-  return (inventoryState.deliveryNotes || []).filter(note => ["ISSUED", "DELIVERED"].includes(norm(note.status))).map(note => `<option value="${escapeHtml(note.id)}" ${note.id === selected ? "selected" : ""}>${escapeHtml(note.dnNo)} · ${escapeHtml(note.customerName || "—")} · ${escapeHtml(note.projectName || "—")}</option>`).join("");
+function returnSourceOptions(selected = "", customerName = "") {
+  const customerKey = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return (inventoryState.deliveryNotes || []).filter(note => ["ISSUED", "DELIVERED"].includes(norm(note.status))
+    && (!customerKey(customerName) || customerKey(note.customerName) === customerKey(customerName)))
+    .map(note => `<option value="${escapeHtml(note.id)}" ${note.id === selected ? "selected" : ""}>${escapeHtml(note.dnNo)} · ${escapeHtml(note.customerName || "—")} · ${escapeHtml(note.projectName || "—")}</option>`).join("");
+}
+
+function refreshReturnSourceOptions(modal) {
+  const sourceInput = modal.querySelector('#returnSource');
+  const selected = sourceInput.value;
+  sourceInput.innerHTML = '<option value="">Select Delivery Note</option>'
+    + returnSourceOptions(selected, modal.querySelector('#returnCustomer').value);
+  // A previously selected source outside this customer's options must not persist.
+  sourceInput.value = [...sourceInput.options].some(option => option.value === selected) ? selected : '';
 }
 
 function returnStockModels() {
@@ -11320,6 +11332,7 @@ function openReturnDeliveryModal(note = null, mode = note ? "view" : "edit") {
     if (source) { customerInput.value = source.customerName || ""; projectInput.value = source.projectName || ""; }
     customerInput.disabled = !!source || !editable;
     projectInput.readOnly = !!source || !editable;
+    refreshReturnSourceOptions(modal);
     modal.querySelector("#returnSourceDetails").innerHTML = "";
     modal.querySelector(".return-line-table").classList.toggle("is-linked", !!source);
     modal.querySelector(".return-line-table thead").innerHTML = source ? "<tr><th>Model</th><th>Description</th><th>Delivered</th><th>Return Qty</th></tr>" : "<tr><th>Model</th><th>Description</th><th>Returned Quantity</th><th>Action</th></tr>";
@@ -11329,6 +11342,12 @@ function openReturnDeliveryModal(note = null, mode = note ? "view" : "edit") {
   };
   updateSource();
   modal.querySelector("#returnSource").addEventListener("change", updateSource);
+  modal.querySelector("#returnCustomer").addEventListener("change", () => {
+    const sourceInput = modal.querySelector("#returnSource");
+    const previous = sourceInput.value;
+    refreshReturnSourceOptions(modal);
+    if (sourceInput.value !== previous) updateSource();
+  });
   modal.addEventListener("input", event => {
     if (event.target.dataset.returnModel === undefined) return;
     const model = returnStockModels().find(item => norm(item.modelNo) === norm(event.target.value));
