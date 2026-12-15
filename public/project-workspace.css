@@ -213,6 +213,19 @@
 .pw-workspace [data-pw-cost-row] td:nth-child(6) { text-align: right; font-variant-numeric: tabular-nums; }
 .pw-workspace [data-pw-cost-row] td.pw-green { background: #f1faf4; }
 .pw-workspace [data-pw-cost-row] td.pw-red { background: #fff5f5; }
+.pw-workspace .pw-costing table { min-width: 680px; table-layout: fixed; }
+.pw-costing th:nth-child(1) { width: 42px; }
+.pw-costing th:nth-child(3) { width: 56px; }
+.pw-costing th:nth-child(4) { width: 104px; }
+.pw-costing th:nth-child(5) { width: 132px; }
+.pw-costing th:nth-child(6) { width: 150px; }
+.pw-costing th:nth-child(7) { width: 72px; }
+.pw-costing td:nth-child(2) { overflow-wrap: anywhere; }
+.pw-workspace .pw-costing tbody td:nth-child(5),
+.pw-workspace .pw-costing [data-pw-cost-total] { text-align: center; }
+.pw-workspace .pw-costing tfoot td { padding-top: 3px; padding-bottom: 3px; }
+.pw-workspace .pw-costing tfoot input { border-color: #abc7f1; font-weight: 700; }
+.pw-costing .pw-costing-help { margin: 8px 0 0; }
 .pw-workspace th:nth-last-child(2), .pw-workspace td:nth-last-child(2) { font-variant-numeric: tabular-nums; }
 .pw-category { padding: 3px 5px; border-radius: 4px; background: #eef2ff; font-size: 10px; }
 .pw-file-type { display: inline-block; min-width: 22px; margin: 0 4px; color: #42699b; font-size: 9px; }
