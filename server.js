@@ -1863,11 +1863,14 @@ function mergedSalesCustomers(salesCustomers = [], inventoryCustomers = []) {
 }
 
 function salesProjectWithPayment(store, project) {
+  // Unfinished costing is read only through its separately authorized endpoint.
+  const { costingDraft, ...publicWorkspace } = project.workspace || {};
+  const publicProject = project.workspace ? { ...project, workspace: publicWorkspace } : project;
   const projectNo = cleanCell(project.projectNo || project.projectId).toLowerCase();
   const orderNo = cleanCell(project.orderBookNo).toLowerCase();
   const order = store.orderBook.find(entry => orderNo && cleanCell(entry.orderNo).toLowerCase() === orderNo
     || projectNo && cleanCell(entry.projectNo).toLowerCase() === projectNo && cleanCell(entry.customer).toLowerCase() === cleanCell(project.customer).toLowerCase());
-  return order ? { ...project, linkedOrderPayment: { orderNo: order.orderNo, orderValue: order.orderValue, paymentReceived: order.paymentReceived } } : project;
+  return order ? { ...publicProject, linkedOrderPayment: { orderNo: order.orderNo, orderValue: order.orderValue, paymentReceived: order.paymentReceived } } : publicProject;
 }
 
 function salesProjectStatusView(store, project, inventory) {

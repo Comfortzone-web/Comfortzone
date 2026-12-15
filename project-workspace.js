@@ -23,16 +23,18 @@ function createProjectWorkspace(d) {
     if(part==='costing'&&costingRestricted)return d.send(res,403,{error:'You do not have access to the linked costing sheet'});
     const rows = (project.boq || []).map((b,index) => {
       const model = b.model || b.modelNo || '', saved = sheet?.rows.find(r => key(r.model) === key(model));
+      const draft = w.costingDraft?.rows?.find(r => key(r.model) === key(model));
       const price = costing?.priceItems.find(p => key(p.model) === key(model));
       const q = quote?.items?.find(i => key(i.model || i.modelNo) === key(model) || key(i.description) === key(model) || key(i.description).startsWith(key(model)+' -'));
-      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost: saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : price ? num(price.finalPrice ?? price.costPrice) : null,
-        selling: saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
+      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost: draft ? (draft.cost==null?null:num(draft.cost)) : saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : price ? num(price.finalPrice ?? price.costPrice) : null,
+        selling: draft ? (draft.selling==null?null:num(draft.selling)) : saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
     });
     const totalCost = rows.some(r => r.cost == null) ? null : rows.reduce((s,r) => s+r.qty*r.cost,0);
     const quoteSubtotal = quote?.manualSubtotal != null && String(quote.manualSubtotal).trim() !== '' ? num(quote.manualSubtotal) : (quote?.items||[]).reduce((s,i)=>s+num(i.qty)*num(i.unitPrice),0);
     const quoteTotal = quote ? Math.max(0,quoteSubtotal-num(quote.discount)) : null;
     const quotedOverride = !sheet && quote ? quoteTotal : null;
-    const totalSale = w.sellingTotal != null ? num(w.sellingTotal) : quotedOverride ?? (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
+    const totalOverride = w.costingDraft ? w.costingDraft.totalSale : w.sellingTotal ?? quotedOverride;
+    const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
     const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
     const deliveries = notes.flatMap(n => (n.lines || []).map(l => ({date:n.date,dnNo:n.dnNo,id:n.id,model:l.modelNo,qty:num(l.qtyGoingOut)})));
@@ -61,7 +63,7 @@ function createProjectWorkspace(d) {
         const pdf=await d.deliveryNotePdfBuffer({deliveryNote:n});res.writeHead(200,{'Content-Type':'application/pdf','Cache-Control':'private, no-store'});return res.end(pdf);
       }
       if(part==='links') return d.send(res,200,{orders:visible.orderBook.filter(o=>(!o.projectNo||key(o.projectNo)===key(project.projectNo))&&key(o.customer)===key(project.customer)),sheets:sheets.filter(s=>key(s.customer)===key(project.customer)).map(s=>({id:s.id,title:s.title,customer:s.customer})),quotes:visible.quotations.filter(q=>key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)).map(q=>({id:q.id,no:q.no}))});
-      if(part==='costing')return d.send(res,200,{rows,totalCost,totalSale,totalOverride:w.sellingTotal??quotedOverride,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable});
+      if(part==='costing')return d.send(res,200,{rows,totalCost,totalSale,totalOverride:totalOverride??null,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable});
       if(part==='boq')return d.send(res,200,{rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))});
       if(part==='order')return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null});
       if(part==='documents')return d.send(res,200,{documents:docs});
@@ -88,14 +90,24 @@ function createProjectWorkspace(d) {
         if(body.quotationId) {if(!visible.quotations.some(q=>q.id===body.quotationId&&key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)))return d.send(res,403,{error:'Quotation unavailable for this project'});w.quotationId=body.quotationId;}
       } else if(part==='costing') {
         if(w.costingSheetId&&!sheet)return d.send(res,403,{error:'Costing access denied'});
-        if(!Array.isArray(body.rows)||body.rows.length!==rows.length)return d.send(res,400,{error:'BOQ changed. Reload costing.'});
-        const next=rows.map((r,i)=>({...r,cost:body.rows[i].cost==null?null:Number(body.rows[i].cost),selling:body.rows[i].selling==null?null:Number(body.rows[i].selling)}));
-        if(next.some(r=>r.cost==null||!Number.isFinite(r.cost)||r.cost<0||r.selling!=null&&(!Number.isFinite(r.selling)||r.selling<0)))return d.send(res,400,{error:'Enter every cost price; prices must be non-negative'});
-        if(body.totalSale!==null&&body.totalSale!==''&&body.totalSale!==undefined){const total=Number(body.totalSale);if(!Number.isFinite(total)||total<0)return d.send(res,400,{error:'Invalid selling total'});const basis=next.reduce((s,r)=>s+r.qty*r.cost,0)||next.reduce((s,r)=>s+r.qty,0);for(const r of next)r.selling=basis?total*(next.some(x=>x.cost>0)?r.cost:1)/basis:0;w.sellingTotal=total;}else delete w.sellingTotal;
-        if(next.some(r=>r.selling==null))return d.send(res,400,{error:'Enter selling prices or a total selling amount'});
-        const result=d.normalizeCostingSheet({...sheet,id:sheet?.id||crypto.randomUUID(),ownerId:sheet?.ownerId||user.id,title:project.name,project:project.name,customer:project.customer,isSaved:true,rows:next.map(r=>({id:r.id,model:r.model,qty:r.qty,listPrice:r.cost,multiplier:1,costPrice:r.cost,finalPrice:r.cost,increasedFinalPrice:r.cost,sellingPrice:r.selling||0,defaultMargin:0}))},[]);
-        result.rows.forEach((r,i)=>{r.sellingPrice=next[i].selling??0;});
-        costing.sheets=costing.sheets.filter(s=>s.id!==result.id);costing.sheets.push(result);await d.writeCostingSheets(costing);w.costingSheetId=result.id;
+        if(!Array.isArray(body.rows)||body.rows.length!==rows.length||body.rows.some((r,i)=>r.model!==undefined&&key(r.model)!==key(rows[i].model)||r.qty!==undefined&&Number(r.qty)!==rows[i].qty))return d.send(res,400,{error:'BOQ changed. Reload costing.'});
+        const next=rows.map((r,i)=>({...r,cost:body.rows[i].cost==null||body.rows[i].cost===''?null:Number(body.rows[i].cost),selling:body.rows[i].selling==null||body.rows[i].selling===''?null:Number(body.rows[i].selling)}));
+        if(next.some(r=>r.cost!=null&&(!Number.isFinite(r.cost)||r.cost<0)||r.selling!=null&&(!Number.isFinite(r.selling)||r.selling<0)))return d.send(res,400,{error:'Prices must be valid non-negative numbers'});
+        const hasTotal=body.totalSale!==null&&body.totalSale!==''&&body.totalSale!==undefined,total=hasTotal?Number(body.totalSale):null;
+        if(hasTotal&&(!Number.isFinite(total)||total<0))return d.send(res,400,{error:'Invalid selling total'});
+        const incomplete=next.some(r=>r.cost==null)||!hasTotal&&next.some(r=>r.selling==null);
+        if(body.autosave===true&&incomplete){
+          // Preserve unfinished entries without inventing zero prices in the canonical sheet.
+          w.costingDraft={rows:next.map(({model,cost,selling})=>({model,cost,selling})),totalSale:total};
+        }else{
+          if(next.some(r=>r.cost==null))return d.send(res,400,{error:'Enter every cost price'});
+          if(hasTotal){const basis=next.reduce((sum,r)=>sum+r.qty*r.cost,0)||next.reduce((sum,r)=>sum+r.qty,0);for(const r of next)r.selling=basis?total*(next.some(x=>x.cost>0)?r.cost:1)/basis:0;w.sellingTotal=total;}else delete w.sellingTotal;
+          if(next.some(r=>r.selling==null))return d.send(res,400,{error:'Enter selling prices or a total selling amount'});
+          const result=d.normalizeCostingSheet({...sheet,id:sheet?.id||crypto.randomUUID(),ownerId:sheet?.ownerId||user.id,title:project.name,project:project.name,customer:project.customer,isSaved:true,rows:next.map(r=>({id:r.id,model:r.model,qty:r.qty,listPrice:r.cost,multiplier:1,costPrice:r.cost,finalPrice:r.cost,increasedFinalPrice:r.cost,sellingPrice:r.selling||0,defaultMargin:0}))},[]);
+          result.rows.forEach((r,i)=>{r.sellingPrice=next[i].selling??0;});
+          costing.sheets=costing.sheets.filter(s=>s.id!==result.id);costing.sheets.push(result);await d.writeCostingSheets(costing);w.costingSheetId=result.id;
+          delete w.costingDraft;
+        }
       } else if(part==='order') {
         if(!order)return d.send(res,400,{error:'Link an Order Book record first'});
         const target=store.orderBook.find(o=>o.id===order.id);if(target.paymentTrackingVersion!==2){target.legacyPaymentReceived=num(target.paymentReceived);target.paymentTrackingVersion=2;}

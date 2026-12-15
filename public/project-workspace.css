@@ -229,6 +229,14 @@
 .pw-costing input[type=number]::-webkit-inner-spin-button,
 .pw-costing input[type=number]::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
 .pw-costing input[name=sellingTotal]::placeholder { color: #8b9bb0; font-weight: 400; opacity: 1; }
+.pw-workspace .pw-costing tbody td:nth-child(4),
+.pw-workspace .pw-costing input[data-cost=cost] { text-align: center; }
+.pw-save-status { display: inline-flex; align-items: center; gap: 6px; color: #687d9b; font-size: 11px; font-weight: 400; }
+.pw-save-status[data-state=saved] { color: #118442; }
+.pw-save-status[data-state=error] { color: #bd2626; }
+.pw-save-status[data-state=saving]::before { content: ''; width: 10px; height: 10px; border: 1.5px solid #d4e1f4; border-top-color: #1766ed; border-radius: 50%; animation: pw-saving .7s linear infinite; }
+.pw-workspace .pw-save-status button { min-height: 22px; padding: 2px 6px; font-size: 11px; }
+@keyframes pw-saving { to { transform: rotate(360deg); } }
 .pw-costing .pw-costing-help { margin: 8px 0 0; }
 .pw-workspace th:nth-last-child(2), .pw-workspace td:nth-last-child(2) { font-variant-numeric: tabular-nums; }
 .pw-category { padding: 3px 5px; border-radius: 4px; background: #eef2ff; font-size: 10px; }

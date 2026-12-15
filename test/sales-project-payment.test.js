@@ -41,3 +41,12 @@ test("project view includes only linked order payment totals", () => {
   assert.equal(project.linkedOrderPayment.paymentReceived, 40);
   assert.equal(project.linkedOrderPayment.privateNote, undefined);
 });
+
+
+test("general project views exclude unfinished costing details without mutating the saved project", () => {
+  const original = { projectNo: "1008", customer: "Client", workspace: { costingSheetId: "restricted-sheet", costingDraft: { rows: [{ model: "MODEL", cost: 999 }], totalSale: 2000 } } };
+  const project = serverContext.salesProjectWithPayment({ orderBook: [] }, original);
+  assert.equal(project.workspace.costingDraft, undefined);
+  assert.equal(project.workspace.costingSheetId, "restricted-sheet");
+  assert.equal(original.workspace.costingDraft.rows[0].cost, 999);
+});

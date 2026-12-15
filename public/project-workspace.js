@@ -1,5 +1,6 @@
 (() => {
   const S={id:'',tab:'boq',filter:'all',search:'',page:1,cache:new Map(),loading:new Set(),errors:new Map(),busy:false,user:'',fingerprints:new Map(),docSearch:'',category:''};
+  const costingSaves=new Map();
   const E=v=>escapeHtml(String(v??'')), amount=v=>v==null?'—':Number(v).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2}), money=v=>v==null?'—':`AED ${amount(v)}`;
   const icon=n=>`<img src="/assets/maintenance-icons/${n}.svg" alt="">`;
   const btn=(label,action,extra='')=>`<button type="button" data-pw="${action}" ${extra}>${label}</button>`;
@@ -8,7 +9,7 @@
   const cacheKey=part=>`${S.id}:${part}`;
   const request=(part,options)=>api(`/api/project-workspace/${encodeURIComponent(S.id)}/${part}`,options);
   const paint=()=>{if(salesProjectMode==='overview'){const top=document.querySelector('.pw-projects')?.scrollTop||0;renderSalesDesk();const list=document.querySelector('.pw-projects');if(list)list.scrollTop=top;}};
-  function load(part){const k=cacheKey(part);if(S.cache.has(k)||S.loading.has(k))return;S.loading.add(k);request(part).then(data=>{S.cache.set(k,data);S.errors.delete(k);}).catch(e=>S.errors.set(k,e.message)).finally(()=>{S.loading.delete(k);paint();});}
+  function load(part){const id=S.id,k=cacheKey(part);if(S.cache.has(k)||S.loading.has(k))return;S.loading.add(k);request(part).then(data=>{const save=costingSaves.get(id);S.cache.set(k,part==='costing'&&save?.dirty?save.view:data);S.errors.delete(k);}).catch(e=>S.errors.set(k,e.message)).finally(()=>{S.loading.delete(k);paint();});}
   function invalidate(){for(const k of S.cache.keys())if(k.startsWith(S.id+':'))S.cache.delete(k);for(const k of S.errors.keys())if(k.startsWith(S.id+':'))S.errors.delete(k);}
   const card=(label,value,i='file-text',tone='')=>`<div class="pw-kpi ${tone}"><span>${icon(i)}</span><div><small>${label}</small><strong>${value}</strong></div></div>`;
   const table=(heads,rows,foot='')=>`<div class="pw-table-wrap"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${heads.length}" class="pw-empty">No records to display.</td></tr>`}</tbody>${foot?`<tfoot>${foot}</tfoot>`:''}</table></div>`;
@@ -34,7 +35,7 @@
     </tr>`;
     return `<div class="pw-kpis three">${card('Total Unit Cost',money(d.totalCost))}${card('Selling Price',money(d.totalSale),'tag','green')}${card('Overall Margin',d.margin==null?'—':d.margin.toFixed(1)+'%','tag')}</div>
       <section class="pw-card pw-costing">
-        <h3>Costing Sheet<span class="pw-right">${btn('Save Costing','save-cost',enabled)}</span></h3>
+        <h3>Costing Sheet<span class="pw-right">${costingSaveStatus(S.id,d.editable)}</span></h3>
         <p class="pw-muted">BOQ quantities come from the project. Saved unit costs are retained. Selling prices exclude VAT.</p>
         ${table(['S.No.','Model','BOQ','Unit Price (AED)','Total Amount (AED)','Selling Price (AED)','Margin %'],rows,footer)}
         <p class="pw-muted pw-costing-help">Enter a bulk selling price in the total row, or edit individual selling prices.</p>
@@ -42,7 +43,7 @@
   }
   function order(d){const o=d.order;if(!o)return `<section class="pw-card pw-empty">No Order Book record linked.<br>${btn('Link Existing Record','link')}</section>`;return `<section class="pw-card"><h3>${icon('file-text')}Order Book${btn('Link Existing Record','link','class="pw-right"')}</h3><div class="pw-form">${field('Quotation No.','quotationNo',o.quotationNo)}${field('Selection No.','selectionNo',o.selectionNo)}<label>Supplier<strong>${E(o.supplier||'—')}</strong></label><label>Order No.<strong>${E(o.orderNo)}</strong></label><label>Order Date<strong>${E(o.date)}</strong></label><label>Order Status${statusPill(o.deliveryStatus||o.status)}</label></div>${btn('Save References','save-refs')}<div class="pw-kpis three">${card('Order Value',money(o.orderValue))}${card('Received',money(o.paymentReceived),'circle-check','green')}${card('Balance',money(Number(o.orderValue)-Number(o.paymentReceived)),'clock-3','orange')}</div><dl><div><dt>Payment Terms</dt><dd>${E(o.paymentTerms||'—')}</dd></div></dl></section><section class="pw-card pw-payments"><h3>Payment Register<span class="pw-right">${btn('+ Add Payment','payment')}${btn('Upload Invoice','invoice')}</span></h3>${o.paymentTrackingVersion!==2&&Number(o.paymentReceived)>0?`<p class="pw-muted">Previously recorded receipts: ${money(o.paymentReceived)}</p>`:o.legacyPaymentReceived?`<p class="pw-muted">Preserved historical receipts: ${money(o.legacyPaymentReceived)}</p>`:''}${table(['Date','Payment (AED)','Invoice No.','Payment Method','Status','Remarks'],(o.payments||[]).map(p=>`<tr><td>${E(p.date)}</td><td>${btn(money(p.amount),'payment',`data-id="${E(p.id)}"`)}</td><td>${(o.invoices||[]).some(i=>i.fileData&&i.invoiceNo===p.invoiceNo)?btn(E(p.invoiceNo),'invoice-open',`data-id="${E(o.invoices.find(i=>i.fileData&&i.invoiceNo===p.invoiceNo).id)}"`):E(p.invoiceNo||'—')}</td><td>${E(p.method||'—')}</td><td>${statusPill(p.status||'Pending')}</td><td>${E(p.remarks)}</td></tr>`).join('')+(o.invoices||[]).map(i=>`<tr><td>${E(i.invoiceDate)}</td><td>—</td><td>${btn(E(i.invoiceNo||i.fileName||'Invoice'),'invoice-open',`data-id="${E(i.id)}"`)}</td><td>—</td><td>${statusPill('Invoice Uploaded')}</td><td>${E(i.remarks)}</td></tr>`).join(''))}</section>`;}
   function documents(d){const rows=d.documents.filter(f=>(!S.category||f.category===S.category)&&String(f.name).toLowerCase().includes(S.docSearch.toLowerCase()));return `<section class="pw-card"><h3>${icon('file-text')}Project Documents${btn('Upload Document','upload','class="pw-right"')}</h3><div class="pw-doc-filters"><input aria-label="Search Documents" placeholder="Search Documents…" data-pw-search-doc value="${E(S.docSearch)}"><select aria-label="Document category" data-pw-category><option value="">All Categories</option>${cats.map(c=>`<option ${S.category===c?'selected':''}>${c}</option>`).join('')}</select></div>${table(['','File Name','Category','Uploaded On','Size','Uploaded By','Actions'],rows.map(f=>`<tr><td><input type="checkbox" aria-label="Select ${E(f.name)}" data-pw-doc-select="${E(f.id)}"></td><td>${icon(/\.(png|jpe?g)$/i.test(f.name)?'image':'file-text')}<span class="pw-file-type">${E(String(f.name).split('.').length>1?String(f.name).split('.').pop().toUpperCase():'FILE')}</span>${btn(E(f.name),'doc-open',`data-id="${E(f.id)}"`)}</td><td><span class="pw-category">${E(f.category)}</span></td><td>${E(formatInventoryDate(f.date)||'—')}</td><td>${f.size?(f.size/1024).toFixed(0)+' KB':'—'}</td><td>${E(f.uploadedBy||'—')}</td><td><details><summary aria-label="Document actions">•••</summary><div>${[['Preview / Open','doc-open'],['Download','doc-download'],['Rename','doc-edit'],['Change Category','doc-edit'],['Remove Project Link','doc-remove']].map(([a,b])=>btn(a,b,`data-id="${E(f.id)}"`)).join('')}</div></details></td></tr>`).join(''))}${btn('Download Selected','docs-download')}</section>`;}
-  function render(){if(S.user!==currentUser?.id){S.cache.clear();S.id='';S.user=currentUser?.id;}let projects=(salesData().projects||[]).filter(p=>(S.filter==='all'||S.filter==='completed'&&salesProjectStatus(p)==='Completed'||S.filter==='ongoing'&&salesProjectStatus(p)!=='Completed')&&[p.name,p.customer,salesProjectNo(p),p.location].join(' ').toLowerCase().includes((S.search||salesSearchQuery).toLowerCase()));if(!projects.some(p=>p.id===S.id)){S.id=projects[0]?.id||'';S.tab='boq';}const p=projects.find(p=>p.id===S.id);if(p){const fingerprint=JSON.stringify(p);if(S.fingerprints.get(p.id)!==fingerprint){invalidate();S.fingerprints.set(p.id,fingerprint);}}const pages=Math.max(1,Math.ceil(projects.length/10));S.page=Math.min(S.page,pages);const k=cacheKey(S.tab),data=S.cache.get(k);if(p&&!data&&!S.errors.has(k))load(S.tab);const contents=data?({boq,costing,order,documents}[S.tab])(data):S.errors.has(k)?`<div class="pw-empty">${E(S.errors.get(k))}${btn('Retry','retry')}</div>`:'<div class="pw-skeleton"></div><div class="pw-skeleton tall"></div>';
+  function render(){if(S.user!==currentUser?.id){for(const save of costingSaves.values())clearTimeout(save.timer);costingSaves.clear();S.cache.clear();S.id='';S.user=currentUser?.id;}let projects=(salesData().projects||[]).filter(p=>(S.filter==='all'||S.filter==='completed'&&salesProjectStatus(p)==='Completed'||S.filter==='ongoing'&&salesProjectStatus(p)!=='Completed')&&[p.name,p.customer,salesProjectNo(p),p.location].join(' ').toLowerCase().includes((S.search||salesSearchQuery).toLowerCase()));if(!projects.some(p=>p.id===S.id)){S.id=projects[0]?.id||'';S.tab='boq';}const p=projects.find(p=>p.id===S.id);if(p){const fingerprint=JSON.stringify(p);if(S.fingerprints.get(p.id)!==fingerprint){invalidate();S.fingerprints.set(p.id,fingerprint);}}const pages=Math.max(1,Math.ceil(projects.length/10));S.page=Math.min(S.page,pages);const k=cacheKey(S.tab),data=S.cache.get(k);if(p&&!data&&!S.errors.has(k))load(S.tab);const contents=data?({boq,costing,order,documents}[S.tab])(data):S.errors.has(k)?`<div class="pw-empty">${E(S.errors.get(k))}${btn('Retry','retry')}</div>`:'<div class="pw-skeleton"></div><div class="pw-skeleton tall"></div>';
     return `<div class="pw-workspace"><aside class="pw-sidebar"><div class="pw-filter-tabs">${[['all','All Projects'],['ongoing','Ongoing'],['completed','Completed']].map(([id,label])=>btn(`${label} <b>${(salesData().projects||[]).filter(p=>id==='all'||(salesProjectStatus(p)==='Completed')===(id==='completed')).length}</b>`,'filter',`data-filter="${id}" class="${id===S.filter?'active':''}"`)).join('')}</div><div class="pw-search"><input data-pw-search placeholder="Search project…" value="${E(S.search)}" aria-label="Search project">${btn(icon('filter'),'filters','title="Filter projects"')}</div><div class="pw-projects">${projects.slice((S.page-1)*10,S.page*10).map(p=>btn(`<strong>${E(p.name||salesProjectNo(p))}</strong><small>${E(p.customer)}</small><div><b>#${E(salesProjectNo(p))}</b>${salesProjectStatusHtml(p)}</div>`,'project',`data-id="${E(p.id)}" class="pw-project ${S.id===p.id?'selected':''}"`)).join('')||'<div class="pw-empty">No projects found.</div>'}</div><footer>${btn('‹','page',`data-page="${S.page-1}" ${S.page===1?'disabled':''}`)}<span>${S.page} / ${pages}</span>${btn('›','page',`data-page="${S.page+1}" ${S.page===pages?'disabled':''}`)}</footer></aside><main class="pw-detail">${p?`<header class="pw-project-head"><div><small>${icon('file-text')}Project #${E(salesProjectNo(p))}</small><h2>${E(p.name)}</h2><p>${E(p.customer)}</p></div><div><small>Sales Person</small><strong>${E(salesProjectPeople(p)||'—')}</strong>${salesProjectStatusHtml(p)}</div></header><nav class="pw-tabs">${tabs.map(([id,name,i])=>btn(`${icon(i)}${name}`,'tab',`data-tab="${id}" class="${S.tab===id?'active':''}"`)).join('')}</nav><div class="pw-content" aria-busy="${!data}">${contents}</div>`:'<div class="pw-empty">Select a project to view its workspace.</div>'}</main></div>`;
   }
   function dialog(title,html,save){document.querySelector('[data-pw-modal]')?.remove();const shell=document.createElement('div');shell.className='pw-backdrop';shell.dataset.pwModal='';shell.innerHTML=`<form class="pw-dialog"><h2>${title}</h2><div class="pw-form">${html}</div><p role="alert" class="pw-red"></p><footer><button type="button" data-cancel>Cancel</button><button type="submit" class="primary-button">Save</button></footer></form>`;document.body.appendChild(shell);shell.querySelector('[data-cancel]').onclick=()=>shell.remove();shell.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=shell.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;try{await save(new FormData(e.target));shell.remove();}catch(err){shell.querySelector('[role=alert]').textContent=err.message;}finally{button.disabled=false;}};}
@@ -58,19 +59,100 @@
     document.body.appendChild(shell);shell.querySelector('[data-close]').onclick=()=>{URL.revokeObjectURL(url);shell.remove();};shell.querySelector('[data-download]').onclick=()=>downloadBlob(blob,f.name);
   }
   document.addEventListener('click',async e=>{const b=e.target.closest('[data-pw]');if(!b||b.disabled||S.busy)return;const a=b.dataset.pw,id=b.dataset.id,d=S.cache.get(cacheKey(S.tab));b.disabled=true;try{
+    if(['project','tab','filter','page'].includes(a))void flushCosting(S.id);
+    if(a==='retry-cost'){await flushCosting(S.id);return;}
     if(a==='project'){S.id=id;S.tab='boq';return paint();}if(a==='tab'){S.tab=b.dataset.tab;return paint();}if(a==='filter'){S.filter=b.dataset.filter;S.page=1;return paint();}if(a==='page'){S.page=Number(b.dataset.page);return paint();}if(a==='retry'){S.errors.delete(cacheKey(S.tab));return paint();}if(a==='filters'){return dialog('Filter Projects',field('Search name, customer or location','query',S.search),async f=>{S.search=f.get('query');S.page=1;paint();});}
     if(a==='edit-boq'){return openSalesProjectDrawer(S.id);}if(a==='export'){return downloadBlob(new Blob(['Model,BOQ,Delivered,Pending\n'+d.rows.map(r=>`"${String(r.model).replace(/"/g,'""')}",${r.qty},${r.delivered},${Math.max(0,r.qty-r.delivered)}`).join('\n')],{type:'text/csv'}),'BOQ.csv');}
     if(a==='link'){const links=await request('links');return dialog('Link Existing Record',chooser('Order Book','orderId',links.orders)+chooser('Quotation','quotationId',links.quotes),async f=>mutate('links',Object.fromEntries(f)));}
     if(a==='payment'){const p=(d.order.payments||[]).find(p=>p.id===id)||{};return dialog(id?'Edit Payment':'Add Payment',field('Date','date',p.date||new Date().toISOString().slice(0,10),'date')+field('Amount (AED, including VAT)','amount',p.amount||'','number')+field('Invoice No.','invoiceNo',p.invoiceNo)+field('Payment Method','method',p.method)+`<label>Status<select name="status"><option ${p.status==='Pending'?'selected':''}>Pending</option><option ${p.status==='Received'?'selected':''}>Received</option></select></label>`+field('Remarks','remarks',p.remarks),async f=>mutate('order',{payment:{...Object.fromEntries(f),id:p.id}}));}
     if(a==='save-refs')return await mutate('order',Object.fromEntries([...document.querySelectorAll('.pw-content input[name="quotationNo"], .pw-content input[name="selectionNo"]')].map(i=>[i.name,i.value])));
     if(a==='invoice'){return dialog('Upload Invoice','<label>Invoice file<input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required></label>',async f=>{const file=f.get('file'),form=new FormData();form.append('file',file);const extracted=await api('/api/sales-crm/orderBook/extract-invoice',{method:'POST',body:form});const attachment=await fileToStoredAttachment(file);await mutate('order',{invoice:{...attachment,...extracted.invoice,paymentConfirmed:false}});});}
-    if(a==='save-cost'){S.busy=true;b.disabled=true;const values=[...document.querySelectorAll('[data-pw-cost-row]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-cost]')].map(i=>[i.dataset.cost,i.value===''?null:Number(i.value)/(i.dataset.cost==='selling'?(d.rows[Number(row.dataset.pwCostRow)].qty||1):1)])));await mutate('costing',{rows:values,totalSale:document.querySelector('[name="sellingTotal"]').dataset.pwTotalOverride==='true'?document.querySelector('[name="sellingTotal"]').value:''});return;}
     if(a==='upload'){return dialog('Upload Project Document','<label>File<input type="file" name="file" required></label><label>Category<select name="category">'+cats.map(c=>`<option>${c}</option>`).join('')+'</select></label>',async f=>{await request('upload',{method:'POST',body:f});invalidate();paint();});}
     if(a==='invoice-open'){const f=(d.order.invoices||[]).find(f=>f.id===id);if(f)await openDoc({data:f.fileData,name:f.fileName});return;}
     if(a==='download-dn'){const blob=await request('delivery/'+id);return downloadBlob(blob,'Delivery Note.pdf');}
     if(a==='docs-download'){for(const checkbox of document.querySelectorAll('[data-pw-doc-select]:checked')){const f=d.documents.find(f=>f.id===checkbox.dataset.pwDocSelect);if(f)await openDoc(f,true);}return;}
     const f=d?.documents?.find(f=>f.id===id);if(a==='doc-open'||a==='doc-download')return await openDoc(f,a==='doc-download');if(a==='doc-edit')return dialog('Document Details',field('File Name','name',f.name)+`<label>Category<select name="category">${cats.map(c=>`<option ${c===f.category?'selected':''}>${c}</option>`).join('')}</select></label>`,async data=>mutate('documents',{id,...Object.fromEntries(data)}));if(a==='doc-remove')return dialog('Remove Project Link','<p>The original file remains available in its source module.</p>',async()=>mutate('documents',{id,remove:true}));
   }catch(err){toast(err.message);}finally{S.busy=false;b.disabled=false;}});
+
+  function costingVisible(id){
+    return S.id===id&&S.tab==='costing'&&activeView==='salesDesk'&&salesDeskScreen==='projects'&&salesProjectMode==='overview'&&!!document.querySelector('.pw-costing');
+  }
+  function costingSaveStatus(id,editable=true){
+    const save=costingSaves.get(id),state=save?.status||'idle';
+    const label=!editable?'View only':state==='saving'?'Saving…':state==='saved'?'Saved':state==='error'?'Not saved':'Autosave on';
+    return `<span class="pw-save-status" data-pw-save-status data-state="${state}" role="status" aria-live="polite" title="${E(save?.error||'')}">${label}${state==='error'?btn('Retry','retry-cost'):''}</span>`;
+  }
+  function showCostingSaveStatus(id){
+    if(!costingVisible(id))return;
+    const element=document.querySelector('[data-pw-save-status]');
+    if(element)element.outerHTML=costingSaveStatus(id);
+  }
+  function queueCostingSave(){
+    const view=S.cache.get(cacheKey('costing'));if(!view?.editable)return;
+    const id=S.id,save=costingSaves.get(id)||{revision:0,inFlight:false,userId:currentUser.id};
+    clearTimeout(save.timer);
+    save.revision++;save.dirty=true;save.status='saving';save.error='';save.view=structuredClone(view);
+    save.payload={autosave:true,rows:view.rows.map(({model,qty,cost,selling})=>({model,qty,cost,selling})),totalSale:view.totalOverride??null};
+    costingSaves.set(id,save);showCostingSaveStatus(id);
+    save.timer=setTimeout(()=>{save.timer=null;void flushCosting(id);},600);
+  }
+  function showSavedCosting(id,latest){
+    S.cache.set(id+':costing',latest);
+    if(!costingVisible(id))return;
+    const active=document.activeElement;
+    if(!active?.matches('.pw-costing input')){paint();return;}
+    for(const row of document.querySelectorAll('[data-pw-cost-row]')){
+      const r=latest.rows[Number(row.dataset.pwCostRow)];if(!r)continue;
+      const cost=row.querySelector('[data-cost="cost"]'),selling=row.querySelector('[data-cost="selling"]');
+      if(cost!==active)cost.value=r.cost??'';
+      if(selling!==active)selling.value=r.selling==null?'':Math.round(r.selling*r.qty*100)/100;
+    }
+    const total=document.querySelector('[name=sellingTotal]');
+    total.dataset.pwTotalOverride=String(latest.totalOverride!=null);
+    if(total!==active)total.value=latest.totalOverride??(latest.totalSale==null?'':Math.round(latest.totalSale*100)/100);
+    previewCosting();
+  }
+  async function flushCosting(id,keepalive=false){
+    const save=costingSaves.get(id);
+    if(!save?.dirty||save.inFlight||save.userId!==currentUser?.id)return;
+    clearTimeout(save.timer);save.timer=null;
+    const revision=save.revision,payload=structuredClone(save.payload);
+    if(payload.rows.some(r=>[r.cost,r.selling].some(v=>v!=null&&(!Number.isFinite(v)||v<0)))||payload.totalSale!=null&&(!Number.isFinite(payload.totalSale)||payload.totalSale<0)){
+      save.status='error';save.error='Enter valid non-negative prices';showCostingSaveStatus(id);return;
+    }
+    save.inFlight=true;save.status='saving';save.error='';showCostingSaveStatus(id);
+    try{
+      const body=JSON.stringify(payload);
+      await api(`/api/project-workspace/${encodeURIComponent(id)}/costing`,{method:'POST',body,keepalive:keepalive&&new Blob([body]).size<60000});
+      if(save.userId!==currentUser?.id||costingSaves.get(id)!==save)return;
+      if(save.revision===revision){
+        save.dirty=false;save.status='saved';
+        for(const k of S.cache.keys())if(k.startsWith(id+':')&&k!==id+':costing')S.cache.delete(k);
+        // Refresh allocated bulk prices without replacing an input that is being edited.
+        try{
+          const latest=await api(`/api/project-workspace/${encodeURIComponent(id)}/costing`);
+          if(save.revision===revision&&save.userId===currentUser?.id&&costingSaves.get(id)===save){save.view=structuredClone(latest);showSavedCosting(id,latest);}
+        }catch{/* The write succeeded; a later tab load can refresh its display. */}
+      }
+    }catch(error){
+      save.status='error';save.error=error.message;
+    }finally{
+      save.inFlight=false;
+      if(costingSaves.get(id)===save&&save.userId===currentUser?.id){
+        showCostingSaveStatus(id);
+        if(save.dirty&&save.revision!==revision&&!save.timer)void flushCosting(id);
+      }
+    }
+  }
+  function flushCostingSaves(keepalive=false){for(const id of costingSaves.keys())void flushCosting(id,keepalive);}
+  window.addEventListener('beforeunload',event=>{
+    if([...costingSaves.values()].some(save=>save.dirty&&save.userId===currentUser?.id)){
+      flushCostingSaves(true);event.preventDefault();event.returnValue='';
+    }
+  });
+  window.addEventListener('pagehide',()=>flushCostingSaves(true));
+  window.addEventListener('online',()=>flushCostingSaves());
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushCostingSaves(true);});
 
   function previewCosting(changedInput){
     const d=S.cache.get(cacheKey('costing'));if(!d)return;
@@ -84,8 +166,8 @@
     const values=document.querySelectorAll('.pw-content .pw-kpi strong');if(values[0])values[0].textContent=money(d.totalCost);if(values[1])values[1].textContent=money(d.totalSale);if(values[2])values[2].textContent=d.margin==null?'—':d.margin.toFixed(1)+'%';
     const foot=document.querySelector('.pw-content tfoot tr');if(foot){foot.children[3].textContent=amount(d.totalCost);if(totalInput.dataset.pwTotalOverride!=='true')totalInput.value=d.totalSale==null?'':Math.round(d.totalSale*100)/100;foot.children[5].textContent=d.margin==null?'—':d.margin.toFixed(1)+'%';}
   }
-  document.addEventListener('input',e=>{if(e.target.matches('[data-cost], .pw-content [name="sellingTotal"]'))previewCosting(e.target);if(e.target.matches('[data-pw-search]')){S.search=e.target.value;S.page=1;const pos=e.target.selectionStart;paint();const field=document.querySelector('[data-pw-search]');field?.focus();field?.setSelectionRange(pos,pos);}if(e.target.matches('[data-pw-search-doc]')){S.docSearch=e.target.value;const pos=e.target.selectionStart;paint();const field=document.querySelector('[data-pw-search-doc]');field?.focus();field?.setSelectionRange(pos,pos);}});
-  document.addEventListener('change',e=>{if(e.target.matches('[data-pw-category]')){S.category=e.target.value;paint();}});
+  document.addEventListener('input',e=>{if(e.target.matches('[data-cost], .pw-content [name="sellingTotal"]')){previewCosting(e.target);queueCostingSave();}if(e.target.matches('[data-pw-search]')){S.search=e.target.value;S.page=1;const pos=e.target.selectionStart;paint();const field=document.querySelector('[data-pw-search]');field?.focus();field?.setSelectionRange(pos,pos);}if(e.target.matches('[data-pw-search-doc]')){S.docSearch=e.target.value;const pos=e.target.selectionStart;paint();const field=document.querySelector('[data-pw-search-doc]');field?.focus();field?.setSelectionRange(pos,pos);}});
+  document.addEventListener('change',e=>{if(e.target.matches('[data-cost], .pw-content [name="sellingTotal"]'))void flushCosting(S.id);if(e.target.matches('[data-pw-category]')){S.category=e.target.value;paint();}});
   document.addEventListener('toggle',e=>{if(!e.target.matches('.pw-workspace details')||!e.target.open)return;const panel=e.target.querySelector('div'),r=e.target.getBoundingClientRect();Object.assign(panel.style,{position:'fixed',right:'auto',left:Math.max(12,r.right-panel.offsetWidth)+'px',top:Math.max(12,Math.min(r.bottom+4,innerHeight-panel.offsetHeight-12))+'px'});},true);
   window.projectWorkspace={render,invalidate};
 })();

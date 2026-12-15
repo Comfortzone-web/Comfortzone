@@ -46,3 +46,35 @@ test('zero saved cost remains retained and missing model prices stay explicit',a
  f.store().projects[0].boq.push({model:'MISSING',qty:1});
  const result=(await f.call('costing')).body;assert.equal(result.rows[1].cost,null);assert.equal(result.totalCost,null);
 });
+
+
+test('autosave preserves unfinished costing without treating missing prices as zero',async()=>{
+ const f=fixture();
+ assert.equal((await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:125,selling:null}],totalSale:null})).status,200);
+ let result=(await f.call('costing')).body;
+ assert.equal(result.rows[0].cost,125);assert.equal(result.rows[0].selling,null);assert.equal(result.totalCost,250);assert.equal(result.totalSale,null);
+ assert.equal(f.costing().sheets.length,0);
+ assert.equal((await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:null,selling:null}],totalSale:1000})).status,200);
+ result=(await f.call('costing')).body;assert.equal(result.totalCost,null);assert.equal(result.totalSale,1000);assert.equal(result.margin,null);
+ assert.equal((await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:100,selling:null}],totalSale:1000})).status,200);
+ result=(await f.call('costing')).body;assert.equal(result.totalSale,1000);assert.equal(result.margin,80);assert.equal(f.costing().sheets.length,1);
+ assert.equal(f.store().projects[0].workspace.costingDraft,undefined);
+});
+
+test('autosave can clear saved prices without replacing canonical prices with zero',async()=>{
+ const f=fixture();await f.call('costing',{rows:[{cost:100,selling:200}]});
+ await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:null,selling:200}],totalSale:null});
+ const result=(await f.call('costing')).body;assert.equal(result.rows[0].cost,null);assert.equal(result.totalCost,null);
+ assert.equal(f.costing().sheets[0].rows[0].increasedFinalPrice,100);
+ await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:150,selling:200}],totalSale:null});
+ assert.equal(f.costing().sheets.length,1);assert.equal((await f.call('costing')).body.rows[0].cost,150);
+});
+
+test('autosave rejects stale BOQ mapping and invalid prices',async()=>{
+ const f=fixture();
+ assert.equal((await f.call('costing',{autosave:true,rows:[{model:'CHANGED',qty:2,cost:1,selling:2}]})).status,400);
+ assert.equal((await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:3,cost:1,selling:2}]})).status,400);
+ assert.equal((await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:-1,selling:2}]})).status,400);
+ assert.equal(f.store().projects[0].workspace.costingDraft,undefined);
+ assert.equal(f.costing().sheets.length,0);
+});
