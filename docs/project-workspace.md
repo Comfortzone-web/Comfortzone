@@ -1,6 +1,6 @@
 # Projects Overview workspace
 
-Sales Desk > Projects has List View and Overview View. The existing list and project editor remain available. Overview View keeps the selected project visible while switching between Overview, BOQ, Costing, Order Book and Documents.
+Sales Desk > Projects has List View and Overview View. The existing list and project editor remain available. Overview View keeps the selected project visible while switching between BOQ, Costing, Order Book and Documents. BOQ opens by default; the summary Overview tab has been removed.
 
 ## Records and permissions
 
