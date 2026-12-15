@@ -225,6 +225,10 @@
 .pw-workspace .pw-costing [data-pw-cost-total] { text-align: center; }
 .pw-workspace .pw-costing tfoot td { padding-top: 3px; padding-bottom: 3px; }
 .pw-workspace .pw-costing tfoot input { border-color: #abc7f1; font-weight: 700; }
+.pw-costing input[type=number] { appearance: textfield; -moz-appearance: textfield; }
+.pw-costing input[type=number]::-webkit-inner-spin-button,
+.pw-costing input[type=number]::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
+.pw-costing input[name=sellingTotal]::placeholder { color: #8b9bb0; font-weight: 400; opacity: 1; }
 .pw-costing .pw-costing-help { margin: 8px 0 0; }
 .pw-workspace th:nth-last-child(2), .pw-workspace td:nth-last-child(2) { font-variant-numeric: tabular-nums; }
 .pw-category { padding: 3px 5px; border-radius: 4px; background: #eef2ff; font-size: 10px; }
