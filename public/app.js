@@ -13412,7 +13412,7 @@ async function deleteDeliveryNote(deliveryNoteId) {
 }
 
 function deliveryDownloadIndicatorHtml() {
-  return `<span class="po-save-indicator delivery-download-indicator ${deliveryDownloadPending ? '' : 'hidden'}" role="status" aria-live="polite"><span class="po-upload-spinner" aria-hidden="true"></span>Downloading…</span>`;
+  return `<span class="po-upload-spinner delivery-download-indicator ${deliveryDownloadPending ? '' : 'hidden'}" role="status" aria-label="Downloading Delivery Note PDF"></span>`;
 }
 
 function refreshDeliveryDownloadState() {
