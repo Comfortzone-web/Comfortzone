@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8").replace(/\r\n/g, "\n");
 const functionSource = source.match(/function costingQuotationWithSheet\(quote, sheet, lines\) \{[\s\S]*?\n\}\n\nasync function createQuotationFromCosting/);
 assert.ok(functionSource, "costing quotation sync helper exists");
 const costingQuotationWithSheet = vm.runInNewContext(

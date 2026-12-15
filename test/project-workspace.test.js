@@ -1,0 +1,48 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createProjectWorkspace,margin,received}=require('../project-workspace');
+function fixture(){let store={projects:[{id:'p',name:'Test Project',projectNo:'100',customer:'Customer',boq:[{model:'MODEL',qty:2}],workspace:{}}],orderBook:[{id:'o',projectNo:'100',customer:'Customer',orderValue:1050,paymentReceived:300,payments:[],invoices:[]}],quotations:[]};let costing={sheets:[],priceItems:[{model:'MODEL',finalPrice:100}]};
+const d={readSalesCrm:async()=>structuredClone(store),writeSalesCrm:async s=>{store=s;},salesCrmView:async(s,u)=>u.id==='denied'?{projects:[],orderBook:[],quotations:[]} : s,salesProjectAssignedTo:()=>true,staffOwns:()=>true,readCostingSheets:async()=>structuredClone(costing),writeCostingSheets:async s=>{costing=s;},normalizeCostingSheet:s=>s,readInventory:async()=>({deliveryNotes:[{id:'dn',projectName:'Test Project',customerName:'Customer',status:'Delivered',lines:[{modelNo:'MODEL',qtyGoingOut:1}]}],returnDeliveryNotes:[]}),send:(res,status,body)=>Object.assign(res,{status,body}),readJson:async req=>req.body,saveUpload:async()=>{},readUpload:async()=>Buffer.from('file'),collect:async()=>Buffer.alloc(0),parseMultipart:()=>[]};const api=createProjectWorkspace(d);return{deps:d,store:()=>store,costing:()=>costing,call:async(part,body,user={id:'admin',role:'Admin',name:'Admin'})=>{const res={};await api.route({method:body?'POST':'GET',headers:{},body},res,new URL('http://local/api/project-workspace/p/'+part),user);return res;}};}
+test('costing uses BOQ and snapshots retained prices in one canonical sheet',async()=>{const f=fixture();let r=await f.call('costing');assert.equal(r.body.rows[0].cost,100);assert.equal(r.body.totalCost,200);r=await f.call('costing',{rows:[{cost:100,selling:200}],totalSale:''});assert.equal(r.status,200);f.costing().priceItems[0].finalPrice=999;r=await f.call('costing');assert.equal(r.body.rows[0].cost,100);assert.equal(r.body.margin,50);await f.call('costing',{rows:[{cost:100,selling:200}],totalSale:1000});r=await f.call('costing');assert.equal(r.body.totalSale,1000);assert.equal(r.body.margin,80);assert.equal(f.costing().sheets.length,1);assert.equal(f.store().projects.length,1);});
+test('invoice upload does not confirm payment and historical received is preserved',async()=>{const f=fixture();await f.call('order',{invoice:{invoiceNo:'INV',totalAmount:500}});let r=await f.call('order');assert.equal(r.body.order.paymentReceived,300);await f.call('order',{payment:{amount:100,status:'Pending'}});r=await f.call('order');assert.equal(r.body.order.paymentReceived,300);await f.call('order',{payment:{amount:100,status:'Received'}});r=await f.call('order');assert.equal(r.body.order.paymentReceived,400);assert.equal(received(r.body.order),400);});
+test('BOQ history is project scoped and denied users cannot read or mutate',async()=>{const f=fixture();const r=await f.call('boq');assert.equal(r.body.rows[0].delivered,1);assert.equal(r.body.deliveries.length,1);for(const part of ['overview','costing','order','documents','links'])assert.equal((await f.call(part,null,{id:'denied',role:'Staff'})).status,404);assert.equal((await f.call('links',{orderId:'o'},{id:'denied',role:'Staff'})).status,404);});
+test('removing a linked document hides only its link, preserving the source',async()=>{const f=fixture();await f.call('documents',{id:'dn:dn',remove:true});assert.equal((await f.call('documents')).body.documents.length,0);assert.equal((await f.call('boq')).body.deliveries.length,1);});
+test('missing prices and gross margin are explicit',async()=>{assert.equal(margin(0,100),null);assert.equal(margin(200,100),50);assert.equal(margin(100,120),-20);const f=fixture();f.costing().priceItems=[];assert.equal((await f.call('costing')).body.totalCost,null);assert.equal((await f.call('costing',{rows:[{cost:null,selling:100}]})).status,400);});
+
+
+test('restricted costing remains private even when its project is visible',async()=>{
+ const f=fixture();f.store().projects[0].workspace.costingSheetId='private';f.costing().sheets=[{id:'private',customer:'Customer',rows:[{model:'MODEL',increasedFinalPrice:999,sellingPrice:2000}]}];f.deps.staffOwns=()=>false;
+ const staff={id:'staff',role:'Staff'};
+ assert.equal((await f.call('costing',null,staff)).status,403);
+ const overview=(await f.call('overview',null,staff)).body;
+ assert.equal(overview.totalCost,null);assert.equal(overview.margin,null);assert.equal(overview.project.workspace,undefined);
+ assert.equal((await f.call('links',null,staff)).body.sheets.length,0);
+ assert.equal((await f.call('costing',{rows:[{cost:1,selling:2}]},staff)).status,403);
+});
+
+test('read-only project viewers cannot change records',async()=>{
+ const f=fixture();f.deps.salesProjectAssignedTo=()=>false;
+ assert.equal((await f.call('overview',null,{id:'staff',role:'Staff'})).body.editable,false);
+ assert.equal((await f.call('order',{payment:{amount:100,status:'Received'}},{id:'staff',role:'Staff'})).status,403);
+});
+
+test('record links reject another customer and another project',async()=>{
+ const f=fixture();f.store().orderBook.push({id:'other',customer:'Someone Else'});
+ assert.equal((await f.call('links',{orderId:'other'})).status,400);
+ f.store().quotations.push({id:'q',customer:'Customer',salesProjectId:'another-project'});
+ assert.equal((await f.call('links',{quotationId:'q'})).status,403);
+ assert.equal((await f.call('links')).body.quotes.length,0);
+});
+
+test('linked quotation uses manual subtotal less discount without VAT',async()=>{
+ const f=fixture();f.store().quotations.push({id:'q',salesProjectId:'p',customer:'Customer',manualSubtotal:'1,000',discount:100,items:[{description:'MODEL',qty:2,unitPrice:600}]});
+ const result=(await f.call('costing')).body;
+ assert.equal(result.rows[0].selling,600);assert.equal(result.totalSale,900);assert.equal(result.totalOverride,900);
+ assert.ok(Math.abs(result.margin-77.7777777778)<0.00001);
+});
+
+test('zero saved cost remains retained and missing model prices stay explicit',async()=>{
+ const f=fixture();await f.call('costing',{rows:[{cost:0,selling:100}]});
+ assert.equal((await f.call('costing')).body.rows[0].cost,0);
+ f.store().projects[0].boq.push({model:'MISSING',qty:1});
+ const result=(await f.call('costing')).body;assert.equal(result.rows[1].cost,null);assert.equal(result.totalCost,null);
+});

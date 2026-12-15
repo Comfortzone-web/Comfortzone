@@ -2055,7 +2055,7 @@ function salesDeskTopbarConfig() {
       title: "Projects",
       subtitle: "Manage active HVAC projects, BOQ delivery, stock reservation, and project progress.",
       search: "Search by project, customer, location...",
-      actions: `<button class="sales-secondary" data-sales-export="projects">Export CSV</button><button class="sales-primary" data-sales-action="new-project">New Project</button>`
+      actions: `<button data-sales-project-mode="list" title="List View" aria-label="List View" class="sales-secondary ${salesProjectMode === 'list' ? 'pw-view-active' : ''}"><img src="/assets/maintenance-icons/list.svg" alt=""></button><button data-sales-project-mode="overview" title="Overview View" aria-label="Overview View" class="sales-secondary ${salesProjectMode === 'overview' ? 'pw-view-active' : ''}"><img src="/assets/maintenance-icons/layout-dashboard.svg" alt=""></button><button class="sales-secondary" data-sales-export="projects">Export CSV</button><button class="sales-primary" data-sales-action="new-project">New Project</button>`
     },
     quotation: {
       title: "Quotations",
@@ -3332,6 +3332,7 @@ const SALES_PROJECT_TABS = [
 ];
 
 function salesProjectsHtml() {
+  if (salesProjectMode === 'overview' && window.projectWorkspace) return window.projectWorkspace.render();
   if (salesProjectMode === "kanban") salesProjectMode = "list";
   if (!SALES_PROJECT_TABS.some(tab => tab.key === salesProjectFilter)) salesProjectFilter = "all";
   const searchableRows = salesFilter(salesData().projects || [], ["projectNo", "projectId", "name", "customer", "location", "type", "category", "productType", "requirement", "engineer", "status", "scope"]);
@@ -5202,7 +5203,7 @@ function normalizeOrderBookOrder(order = {}, index = 0) {
   const vatAmount = salesNumber(order.vatAmount || (valueWithoutVat ? valueWithoutVat * 0.05 : 0));
   const orderValue = salesNumber(order.orderValue || order.valueIncludingVat || (valueWithoutVat + vatAmount));
   const invoiceAmount = invoices.reduce((sum, item) => sum + salesNumber(item.totalAmount || item.amount), 0);
-  const received = invoices.length ? invoiceAmount : salesNumber(order.paymentReceived || payments.reduce((sum, item) => sum + salesNumber(item.amount), 0));
+  const received = order.paymentTrackingVersion === 2 ? salesNumber(order.legacyPaymentReceived) + payments.filter(p=>p.status==='Received').reduce((s,p)=>s+salesNumber(p.amount),0) : invoices.length ? invoiceAmount : salesNumber(order.paymentReceived || payments.reduce((sum, item) => sum + salesNumber(item.amount), 0));
   const balance = orderValue - received;
   const paymentStatus = orderBookPaymentStatus(received, balance, invoiceAmount);
   const invoiceStatus = orderBookInvoiceStatus(invoices, invoiceAmount, orderValue);
@@ -5493,6 +5494,8 @@ function blankOrderBookOrder() {
     equipmentCost: 0,
     otherCosts: 0,
     paymentReceived: 0,
+    paymentTrackingVersion: 2,
+    legacyPaymentReceived: 0,
     invoices: [],
     payments: [],
     timeline: []
@@ -5931,7 +5934,7 @@ function collectOrderBookPayload(modal, base) {
   payload.invoices = collectOrderBookInvoiceRows(modal);
   const invoicePaymentTotal = payload.invoices.reduce((sum, invoice) => sum + salesNumber(invoice.totalAmount), 0);
   payload.invoiceAmount = invoicePaymentTotal;
-  if (payload.invoices.length) payload.paymentReceived = invoicePaymentTotal;
+  if (payload.invoices.length && payload.paymentTrackingVersion !== 2) payload.paymentReceived = invoicePaymentTotal;
   if (!payload.vatAmount && payload.valueWithoutVat) payload.vatAmount = payload.valueWithoutVat * 0.05;
   if (!payload.orderValue && payload.valueWithoutVat) payload.orderValue = payload.valueWithoutVat + payload.vatAmount;
   if (payload.valueWithoutVat || payload.orderValue) payload.sourceValueMissing = false;
@@ -5972,6 +5975,7 @@ function collectOrderBookInvoiceRows(modal) {
 }
 
 function updateOrderBookPaymentReceivedFromInvoices(modal) {
+  if((salesData().orderBook || []).find(o=>o.id===modal.dataset.orderBookId)?.paymentTrackingVersion===2) return;
   const total = collectOrderBookInvoiceRows(modal).reduce((sum, invoice) => sum + salesNumber(invoice.totalAmount), 0);
   fillOrderBookField(modal, "paymentReceived", total || "");
   updateOrderBookStatusFromPayment(modal);
@@ -6173,7 +6177,7 @@ function openOrderBookAttachment(orderId, kind) {
     } else {
       payload.invoices = [{ id: String(Date.now()), ...filePayload, invoiceNo: fields.invoiceNo, invoiceDate: formatSalesDateInput(fields.invoiceDate), amountExVat: salesNumber(fields.amountExVat), vatAmount: salesNumber(fields.vatAmount), totalAmount: salesNumber(fields.totalAmount), remarks: fields.remarks }, ...(payload.invoices || [])];
       payload.invoiceAmount = payload.invoices.reduce((sum, invoice) => sum + salesNumber(invoice.totalAmount), 0);
-      payload.paymentReceived = payload.invoiceAmount;
+      if(payload.paymentTrackingVersion!==2) payload.paymentReceived = payload.invoiceAmount;
     }
     salesCrmState = await api("/api/sales-crm/orderBook", { method: "POST", body: JSON.stringify(payload) });
     salesOrderBookDetailId = order.id;

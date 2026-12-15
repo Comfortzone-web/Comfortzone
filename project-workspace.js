@@ -1,0 +1,116 @@
+const crypto = require('crypto');
+const key = value => String(value || '').trim().toLowerCase();
+const num = value => Number(String(value ?? '').replace(/[^\d.-]/g, '')) || 0;
+const margin = (sale, cost) => sale > 0 ? (sale - cost) / sale * 100 : null;
+const received = order => order?.paymentTrackingVersion === 2
+  ? num(order.legacyPaymentReceived) + (order.payments || []).filter(p => p.status === 'Received').reduce((s,p) => s + num(p.amount), 0)
+  : num(order?.paymentReceived);
+function createProjectWorkspace(d) {
+  let queue = Promise.resolve();
+  async function run(req,res,url,user) {
+    const match = url.pathname.match(/^\/api\/project-workspace\/([^/]+)(?:\/(.*))?$/);
+    if (!match) return;
+    const store = await d.readSalesCrm(), visible = await d.salesCrmView(store,user);
+    const project = store.projects.find(p => p.id === decodeURIComponent(match[1]));
+    if (!project || !visible.projects.some(p => p.id === project.id) || !['admin','staff'].includes(key(user.role))) return d.send(res,404,{error:'Project not found'});
+    const part = match[2] || 'overview', w = project.workspace || {}, editable = key(user.role) === 'admin' || d.salesProjectAssignedTo(project,user);
+    const order = visible.orderBook.find(o => o.id === w.orderId || project.orderBookNo && key(o.orderNo) === key(project.orderBookNo) || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer));
+    const quote = visible.quotations.filter(q => q.salesProjectId === project.id || q.id === w.quotationId).sort((a,b) => String(b.updatedAt || b.date).localeCompare(String(a.updatedAt || a.date)))[0];
+    const costing = ['costing','overview','links'].includes(part) ? await d.readCostingSheets() : null;
+    const sheets = costing ? costing.sheets.filter(s => key(user.role) === 'admin' || d.staffOwns(s,user)) : [];
+    const sheet = sheets.find(s => s.id === w.costingSheetId || quote?.sourceCostingSheetId === s.id);
+    const costingRestricted = !!(w.costingSheetId || quote?.sourceCostingSheetId) && !sheet;
+    if(part==='costing'&&costingRestricted)return d.send(res,403,{error:'You do not have access to the linked costing sheet'});
+    const rows = (project.boq || []).map((b,index) => {
+      const model = b.model || b.modelNo || '', saved = sheet?.rows.find(r => key(r.model) === key(model));
+      const price = costing?.priceItems.find(p => key(p.model) === key(model));
+      const q = quote?.items?.find(i => key(i.model || i.modelNo) === key(model) || key(i.description) === key(model) || key(i.description).startsWith(key(model)+' -'));
+      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost: saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : price ? num(price.finalPrice ?? price.costPrice) : null,
+        selling: saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
+    });
+    const totalCost = rows.some(r => r.cost == null) ? null : rows.reduce((s,r) => s+r.qty*r.cost,0);
+    const quoteSubtotal = quote?.manualSubtotal != null && String(quote.manualSubtotal).trim() !== '' ? num(quote.manualSubtotal) : (quote?.items||[]).reduce((s,i)=>s+num(i.qty)*num(i.unitPrice),0);
+    const quoteTotal = quote ? Math.max(0,quoteSubtotal-num(quote.discount)) : null;
+    const quotedOverride = !sheet && quote ? quoteTotal : null;
+    const totalSale = w.sellingTotal != null ? num(w.sellingTotal) : quotedOverride ?? (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
+    const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
+    const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
+    const deliveries = notes.flatMap(n => (n.lines || []).map(l => ({date:n.date,dnNo:n.dnNo,id:n.id,model:l.modelNo,qty:num(l.qtyGoingOut)})));
+    for (const u of project.directDeliveryUploads || []) for (const l of u.lines || []) deliveries.push({date:u.date || u.uploadedAt,dnNo:u.deliveryNoteNo || u.originalName,model:l.modelNo,qty:num(l.quantity ?? l.qty),direct:true,id:u.id});
+    const boq = (project.boq || []).map(b => {
+      const model = b.model || b.modelNo, outbound = deliveries.filter(l => key(l.model) === key(model)).reduce((s,l) => s+l.qty,0);
+      const returned = (inventory?.returnDeliveryNotes || []).filter(r => r.status === 'Confirmed' && notes.some(n=>n.id===r.deliveryNoteId)).flatMap(r=>r.lines||[]).filter(l=>key(l.modelNo)===key(model)).reduce((s,l)=>s+num(l.qty),0);
+      return {model,qty:num(b.qty ?? b.quantity),delivered:Math.max(0,Math.max(num(b.deliveredQty),outbound)-returned)};
+    });
+    const documents = [...(w.documents || [])];
+    for (const n of notes) documents.push({id:'dn:'+n.id,name:n.dnNo+'.pdf',category:'Delivery Note',date:n.date,url:'/api/project-workspace/'+project.id+'/delivery/'+n.id,linked:true});
+    for (const u of project.directDeliveryUploads || []) documents.push({id:'direct:'+u.id,name:u.originalName,category:'Delivery Note',date:u.uploadedAt,url:'/api/sales-crm/projects/'+project.id+'/direct-delivery/uploads/'+u.id,linked:true});
+    for (const q of visible.quotations.filter(q=>q.salesProjectId===project.id || q.id===w.quotationId)) documents.push({id:'quote:'+q.id,name:(q.no||'Quotation')+'.pdf',category:'Quotation',date:q.date,linked:true,quoteId:q.id});
+    if (order?.po?.fileData) documents.push({id:'po:'+order.id,name:order.po.fileName||'Purchase Order',category:'Purchase Order',data:order.po.fileData,linked:true});
+    if (order) for (const i of order.invoices || []) if(i.fileData) documents.push({id:'invoice:'+i.id,name:i.fileName || i.invoiceNo,category:'Invoice',date:i.invoiceDate,data:i.fileData,linked:true});
+    const docs = documents.filter(f=>!(w.hiddenDocuments||[]).includes(f.id)).map(f=>({...f,...w.documentOverrides?.[f.id]}));
+    if(req.method === 'GET') {
+      if (part.startsWith('file/')) {
+        const file=(w.documents||[]).find(f=>f.id===part.slice(5)); if(!file)return d.send(res,404,{error:'File not found'});
+        const bytes=await d.readUpload('project-workspace/'+project.id,file.storedName); if(!bytes)return d.send(res,404,{error:'File unavailable'});
+        res.writeHead(200,{'Content-Type':file.mimeType,'Cache-Control':'private, no-store','Content-Disposition':`inline; filename="${file.name.replace(/["\r\n]/g,'')}"`,'X-Content-Type-Options':'nosniff'});return res.end(bytes);
+      }
+      if(part.startsWith('delivery/')) {
+        const inv=await d.readInventory(), n=inv.deliveryNotes.find(n=>n.id===part.slice(9));
+        if(!n || !(n.projectId===project.id || key(n.projectName)===key(project.name)&&key(n.customerName)===key(project.customer)))return d.send(res,404,{error:'Delivery not found'});
+        const pdf=await d.deliveryNotePdfBuffer({deliveryNote:n});res.writeHead(200,{'Content-Type':'application/pdf','Cache-Control':'private, no-store'});return res.end(pdf);
+      }
+      if(part==='links') return d.send(res,200,{orders:visible.orderBook.filter(o=>(!o.projectNo||key(o.projectNo)===key(project.projectNo))&&key(o.customer)===key(project.customer)),sheets:sheets.filter(s=>key(s.customer)===key(project.customer)).map(s=>({id:s.id,title:s.title,customer:s.customer})),quotes:visible.quotations.filter(q=>key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)).map(q=>({id:q.id,no:q.no}))});
+      if(part==='costing')return d.send(res,200,{rows,totalCost,totalSale,totalOverride:w.sellingTotal??quotedOverride,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable});
+      if(part==='boq')return d.send(res,200,{rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))});
+      if(part==='order')return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null});
+      if(part==='documents')return d.send(res,200,{documents:docs});
+      const {linkedOrderPayment,workspace,...safeProject}=visible.projects.find(p=>p.id===project.id);
+      return d.send(res,200,{project:safeProject,order:order?{orderNo:order.orderNo,date:order.date,supplier:order.supplier,orderValue:order.orderValue,paymentReceived:received(order)}:null,totalCost:costingRestricted?null:totalCost,totalSale:costingRestricted?null:totalSale,margin:costingRestricted||totalCost==null||totalSale==null?null:margin(totalSale,totalCost),boq,documentCount:docs.length,editable});
+    }
+    if(!editable)return d.send(res,403,{error:'Access denied'});
+    let body;
+    if(part==='upload') {
+      const parts=d.parseMultipart(await d.collect(req),req.headers['content-type']||''),file=parts.find(p=>p.filename);
+      if(!file||file.body.length>15*1024*1024)return d.send(res,400,{error:'Choose a file under 15 MB'});
+      const extension=file.filename.split('.').pop().toLowerCase(); if(!['pdf','png','jpg','jpeg','xlsx','docx','csv','zip'].includes(extension))return d.send(res,400,{error:'Unsupported document type'});
+      const mimeType=({pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg'})[extension]||'application/octet-stream';
+      if(extension==='pdf'&&!file.body.subarray(0,5).equals(Buffer.from('%PDF-')) || extension==='png'&&(file.body.length<4||file.body.readUInt32BE(0)!==0x89504e47) || ['jpg','jpeg'].includes(extension)&&file.body.subarray(0,2).toString('hex')!=='ffd8')return d.send(res,400,{error:'File contents do not match the selected file type'});
+      const fid=crypto.randomUUID(),storedName=fid+'.'+extension;
+      await d.saveUpload('project-workspace/'+project.id,storedName,file.body,mimeType);
+      const document={id:fid,storedName,name:file.filename,mimeType,size:file.body.length,category:parts.find(p=>p.name==='category')?.body.toString()||'Other Documents',date:new Date().toISOString(),uploadedBy:user.name,url:'/api/project-workspace/'+project.id+'/file/'+fid};
+      w.documents=[...(w.documents||[]),document];
+    } else {
+      body=await d.readJson(req);
+      if(part==='links') {
+        if(body.orderId) {const linked=visible.orderBook.find(o=>o.id===body.orderId);if(!linked||key(linked.customer)!==key(project.customer)||linked.projectNo&&key(linked.projectNo)!==key(project.projectNo))return d.send(res,400,{error:'Choose an accessible unlinked order for this customer'});linked.projectNo=project.projectNo;project.orderBookNo=linked.orderNo;w.orderId=linked.id;}
+        if(body.costingSheetId) {if(!sheets.some(s=>s.id===body.costingSheetId&&key(s.customer)===key(project.customer)))return d.send(res,403,{error:'Costing unavailable for this customer'});w.costingSheetId=body.costingSheetId;}
+        if(body.quotationId) {if(!visible.quotations.some(q=>q.id===body.quotationId&&key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)))return d.send(res,403,{error:'Quotation unavailable for this project'});w.quotationId=body.quotationId;}
+      } else if(part==='costing') {
+        if(w.costingSheetId&&!sheet)return d.send(res,403,{error:'Costing access denied'});
+        if(!Array.isArray(body.rows)||body.rows.length!==rows.length)return d.send(res,400,{error:'BOQ changed. Reload costing.'});
+        const next=rows.map((r,i)=>({...r,cost:body.rows[i].cost==null?null:Number(body.rows[i].cost),selling:body.rows[i].selling==null?null:Number(body.rows[i].selling)}));
+        if(next.some(r=>r.cost==null||!Number.isFinite(r.cost)||r.cost<0||r.selling!=null&&(!Number.isFinite(r.selling)||r.selling<0)))return d.send(res,400,{error:'Enter every cost price; prices must be non-negative'});
+        if(body.totalSale!==null&&body.totalSale!==''&&body.totalSale!==undefined){const total=Number(body.totalSale);if(!Number.isFinite(total)||total<0)return d.send(res,400,{error:'Invalid selling total'});const basis=next.reduce((s,r)=>s+r.qty*r.cost,0)||next.reduce((s,r)=>s+r.qty,0);for(const r of next)r.selling=basis?total*(next.some(x=>x.cost>0)?r.cost:1)/basis:0;w.sellingTotal=total;}else delete w.sellingTotal;
+        if(next.some(r=>r.selling==null))return d.send(res,400,{error:'Enter selling prices or a total selling amount'});
+        const result=d.normalizeCostingSheet({...sheet,id:sheet?.id||crypto.randomUUID(),ownerId:sheet?.ownerId||user.id,title:project.name,project:project.name,customer:project.customer,isSaved:true,rows:next.map(r=>({id:r.id,model:r.model,qty:r.qty,listPrice:r.cost,multiplier:1,costPrice:r.cost,finalPrice:r.cost,increasedFinalPrice:r.cost,sellingPrice:r.selling||0,defaultMargin:0}))},[]);
+        result.rows.forEach((r,i)=>{r.sellingPrice=next[i].selling??0;});
+        costing.sheets=costing.sheets.filter(s=>s.id!==result.id);costing.sheets.push(result);await d.writeCostingSheets(costing);w.costingSheetId=result.id;
+      } else if(part==='order') {
+        if(!order)return d.send(res,400,{error:'Link an Order Book record first'});
+        const target=store.orderBook.find(o=>o.id===order.id);if(target.paymentTrackingVersion!==2){target.legacyPaymentReceived=num(target.paymentReceived);target.paymentTrackingVersion=2;}
+        if(body.payment) {const p=body.payment; if(!Number.isFinite(Number(p.amount))||Number(p.amount)<=0||!['Received','Pending'].includes(p.status))return d.send(res,400,{error:'Enter a valid payment and status'});const entry={id:p.id||crypto.randomUUID(),date:String(p.date||''),amount:Number(p.amount),status:p.status,method:String(p.method||''),remarks:String(p.remarks||''),invoiceNo:String(p.invoiceNo||''),updatedBy:user.name};target.payments=[...(target.payments||[]).filter(x=>x.id!==entry.id),entry];}
+        if(body.invoice)target.invoices=[...(target.invoices||[]),{...body.invoice,id:crypto.randomUUID(),paymentConfirmed:false}];
+        for(const field of ['quotationNo','selectionNo'])if(body[field]!==undefined)target[field]=String(body[field]);
+        target.paymentReceived=received(target);
+      } else if(part==='documents') {
+        const file=docs.find(f=>f.id===body.id);if(!file)return d.send(res,404,{error:'Document not found'});
+        if(body.remove)w.hiddenDocuments=[...new Set([...(w.hiddenDocuments||[]),file.id])];
+        else {w.documentOverrides={...w.documentOverrides,[file.id]:{name:String(body.name||file.name).slice(0,200),category:String(body.category||file.category).slice(0,80)}};}
+      } else return d.send(res,400,{error:'Unknown workspace action'});
+    }
+    project.workspace=w;await d.writeSalesCrm(store);return d.send(res,200,{ok:true});
+  }
+  return {route(req,res,url,user){if(req.method==='GET')return run(req,res,url,user);const operation=queue.then(()=>run(req,res,url,user));queue=operation.catch(()=>{});return operation;}};
+}
+module.exports={createProjectWorkspace,margin,received};

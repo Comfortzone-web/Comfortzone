@@ -1261,10 +1261,10 @@ function normalizeCostingRow(input = {}, priceItems = []) {
   const costPrice = costingNumber(input.costPrice) || listPrice * multiplier;
   const finalPrice = costingNumber(input.finalPrice ?? price?.finalPrice ?? costPrice);
   const savedIncreasedFinalPrice = costingNumber(input.increasedFinalPrice);
-  const increasedFinalPrice = savedIncreasedFinalPrice || costingNumber(price?.finalPrice) || finalPrice;
+  const increasedFinalPrice = input.increasedFinalPrice != null ? savedIncreasedFinalPrice : costingNumber(price?.finalPrice) || finalPrice;
   const defaultMargin = Math.min(0.95, Math.max(0, costingNumber(input.defaultMargin ?? 10) / 100));
   const savedSellingPrice = costingNumber(input.sellingPrice);
-  const sellingPrice = !savedSellingPrice
+  const sellingPrice = input.sellingPrice == null || input.sellingPrice === ''
     ? increasedFinalPrice / Math.max(0.01, 1 - defaultMargin)
     : savedSellingPrice;
   return {
@@ -1672,6 +1672,12 @@ function normalizeSalesCrm(parsed = {}) {
 
 async function readSalesCrm() {
   const store = await readStore("sales-crm", SALES_CRM_FILE, defaultSalesCrm, normalizeSalesCrm);
+  for (const order of store.orderBook) if(order.paymentTrackingVersion !== 2) {
+    const historical = order.invoices?.length ? order.invoices.reduce((s,i)=>s+(Number(String(i.totalAmount??i.amount??0).replace(/[^\d.-]/g,''))||0),0) : (Number(String(order.paymentReceived||0).replace(/[^\d.-]/g, ""))||0);
+    order.legacyPaymentReceived = historical - (order.payments||[]).filter(p=>p.status==='Received').reduce((s,p)=>s+Number(p.amount||0),0);
+    order.paymentTrackingVersion=2;
+    order.paymentReceived=historical;
+  }
   const legacyOrders = store.orderBook.filter(order => !order.salesPersonId && cleanCell(order.salesPerson).toLowerCase() !== "others");
   if (legacyOrders.length) {
     const users = (await readSettings()).users || [];
@@ -2953,7 +2959,8 @@ function normalizeSalesItem(collection, input, store) {
       expectedDeliveryDate: cleanCell(base.expectedDeliveryDate || ""),
       deliveryNoteReference: cleanCell(base.deliveryNoteReference || ""),
       remarks: cleanMultilineCell(base.remarks || ""),
-      value: cleanCell(base.value || "")
+      value: cleanCell(base.value || ""),
+      workspace: base.workspace && typeof base.workspace === 'object' ? base.workspace : {}
     };
     project.status = salesProjectAutoStatusServer(project);
     return project;
@@ -3023,7 +3030,7 @@ function normalizeSalesItem(collection, input, store) {
     const payments = Array.isArray(base.payments) ? base.payments.map(payment => ({ ...payment, id: payment.id || id() })) : [];
     const timeline = Array.isArray(base.timeline) ? base.timeline.map(item => ({ ...item, id: item.id || id() })) : [];
     const invoiceAmount = invoices.reduce((sum, invoice) => sum + (Number(String(invoice.totalAmount ?? invoice.amount ?? 0).replace(/[^\d.-]/g, "")) || 0), 0);
-    const paymentReceived = invoices.length
+    const paymentReceived = base.paymentTrackingVersion === 2 ? Number(base.legacyPaymentReceived || 0) + payments.filter(p=>p.status==='Received').reduce((sum,p)=>sum+Number(p.amount||0),0) : invoices.length
       ? invoiceAmount
       : (Number(String(base.paymentReceived ?? 0).replace(/[^\d.-]/g, "")) || 0);
     const valueWithoutVat = Number(String(base.valueWithoutVat ?? 0).replace(/[^\d.-]/g, "")) || 0;
@@ -3066,6 +3073,10 @@ function normalizeSalesItem(collection, input, store) {
       po: base.po && typeof base.po === "object" ? base.po : {},
       invoices,
       payments,
+      paymentTrackingVersion: 2,
+      legacyPaymentReceived: base.paymentTrackingVersion === 2 ? Number(base.legacyPaymentReceived || 0) : paymentReceived - payments.filter(p=>p.status==='Received').reduce((s,p)=>s+Number(p.amount||0),0),
+      quotationNo: cleanCell(base.quotationNo || ''),
+      selectionNo: cleanCell(base.selectionNo || ''),
       timeline
     };
   }
@@ -3915,6 +3926,7 @@ const chequeManagementApi = createChequeManagement({
   readSettings, writeSettings, saveUpload: savePrivateChequeUpload, readUpload: readPrivateChequeUpload, deleteUpload: deletePrivateChequeUpload, send, readJson, collect, parseMultipart, callOpenAIJson
 });
 
+const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer});
 async function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if(url.pathname==='/api/administration/cron')return administrationApi.cron(req,res);
@@ -3959,6 +3971,7 @@ async function handleApi(req, res) {
   }
 
   if (!user) return sendAuthRequired(res);
+  if(url.pathname.startsWith('/api/project-workspace/')) return projectWorkspaceApi.route(req,res,url,user);
 
   if(url.pathname==='/api/administration'||url.pathname.startsWith('/api/administration/'))return administrationApi.route(req,res,url,user);
 
@@ -4565,7 +4578,7 @@ async function handleApi(req, res) {
     const collection = url.pathname.split("/").pop();
     const body = await readJson(req);
     if (collection === "orderBook" && (!(body.item || body).id || (body.item || body).createNew === true)) {
-      const result = await createOrderBook(body.item || body, user, req.authSettings?.users || []);
+      const result = await createOrderBook({...(body.item || body),paymentTrackingVersion:2,legacyPaymentReceived:0}, user, req.authSettings?.users || []);
       if (result.error) return send(res, result.status, { error: result.error });
       if (url.searchParams.get("compact") === "1") return send(res, 200, {
         savedItem: result.item, savedItemId: result.item.id, savedOrderNo: result.item.orderNo,
@@ -4746,6 +4759,7 @@ async function handleApi(req, res) {
     }
     if (collection === "projects") {
       const existingProject = existingIndex >= 0 ? store.projects[existingIndex] : null;
+      if(existingProject?.workspace) item.workspace = existingProject.workspace;
       if (isStaff(user) && existingProject && !salesProjectAssignedTo(existingProject, user)) return sendForbidden(res);
       item.createdById = existingProject ? cleanCell(existingProject.createdById || "") : user.id;
       item.createdBy = existingProject ? cleanCell(existingProject.createdBy || "") : user.name;
