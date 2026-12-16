@@ -35,7 +35,7 @@
       <td>${r.qty}</td>
       <td><input aria-label="Unit cost ${E(r.model)}" data-cost="cost" type="number" min="0" step="0.01" value="${r.cost??''}" ${enabled}></td>
       <td>${amount(r.cost==null?null:r.qty*r.cost)}</td>
-      <td><input aria-label="Selling price ${E(r.model)}" data-cost="selling" type="number" min="0" step="0.01" value="${r.selling==null?'':Math.round(r.selling*r.qty*100)/100}" ${enabled}></td>
+      <td><input aria-label="Selling price ${E(r.model)}" data-cost="selling" type="number" min="0" step="0.01" value="${r.selling==null||r.selling===0?'':Math.round(r.selling*r.qty*100)/100}" ${enabled}></td>
       <td class="${r.cost==null||r.selling==null?'':r.selling>=r.cost?'pw-green':'pw-red'}">${r.selling>0&&r.cost!=null?((r.selling-r.cost)/r.selling*100).toFixed(1)+'%':'—'}</td>
     </tr>`).join('');
     const footer=`<tr>
@@ -198,7 +198,7 @@
       const r=latest.rows[Number(row.dataset.pwCostRow)];if(!r)continue;
       const cost=row.querySelector('[data-cost="cost"]'),selling=row.querySelector('[data-cost="selling"]');
       if(cost!==active)cost.value=r.cost??'';
-      if(selling!==active)selling.value=r.selling==null?'':Math.round(r.selling*r.qty*100)/100;
+      if(selling!==active)selling.value=r.selling==null||r.selling===0?'':Math.round(r.selling*r.qty*100)/100;
     }
     const total=document.querySelector('[name=sellingTotal]');
     total.dataset.pwTotalOverride=String(latest.totalOverride!=null);
@@ -250,7 +250,7 @@
   function previewCosting(changedInput){
     const d=S.cache.get(cacheKey('costing'));if(!d)return;
     let cost=0,sale=0,missing=false,missingSale=false;
-    for(const row of document.querySelectorAll('[data-pw-cost-row]')){const r=d.rows[Number(row.dataset.pwCostRow)],c=row.querySelector('[data-cost="cost"]').value,v=row.querySelector('[data-cost="selling"]').value;r.cost=c===''?null:Number(c);r.selling=v===''?null:Number(v)/(r.qty||1);missing ||=r.cost==null;missingSale ||=r.selling==null;cost+=r.qty*(r.cost||0);sale+=r.qty*(r.selling||0);row.cells[4].textContent=amount(r.cost==null?null:r.qty*r.cost);row.cells[6].className=r.cost==null||r.selling==null?'':r.selling>=r.cost?'pw-green':'pw-red';row.cells[6].textContent=r.selling>0&&r.cost!=null?((r.selling-r.cost)/r.selling*100).toFixed(1)+'%':'—';}
+    for(const row of document.querySelectorAll('[data-pw-cost-row]')){const r=d.rows[Number(row.dataset.pwCostRow)],c=row.querySelector('[data-cost="cost"]').value,v=row.querySelector('[data-cost="selling"]').value;r.cost=c===''?null:Number(c);r.selling=v===''?(r.selling===0?0:null):Number(v)/(r.qty||1);missing ||=r.cost==null;missingSale ||=r.selling==null;cost+=r.qty*(r.cost||0);sale+=r.qty*(r.selling||0);row.cells[4].textContent=amount(r.cost==null?null:r.qty*r.cost);row.cells[6].className=r.cost==null||r.selling==null?'':r.selling>=r.cost?'pw-green':'pw-red';row.cells[6].textContent=r.selling>0&&r.cost!=null?((r.selling-r.cost)/r.selling*100).toFixed(1)+'%':'—';}
     const totalInput=document.querySelector('[name="sellingTotal"]');
     if(changedInput===totalInput)totalInput.dataset.pwTotalOverride=String(totalInput.value!=='');
     else if(changedInput?.dataset.cost==='selling')totalInput.dataset.pwTotalOverride='false';
