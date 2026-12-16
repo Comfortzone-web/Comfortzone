@@ -134,9 +134,20 @@ function createProjectWorkspace(d) {
         }
       } else if(part==='order') {
         if(!order)return d.send(res,400,{error:'Link an Order Book record first'});
-        const target=store.orderBook.find(o=>o.id===order.id);if(target.paymentTrackingVersion!==2){target.legacyPaymentReceived=num(target.paymentReceived);target.paymentTrackingVersion=2;}
-        if(body.payment) {const p=body.payment; if(!Number.isFinite(Number(p.amount))||Number(p.amount)<=0||!['Received','Pending'].includes(p.status))return d.send(res,400,{error:'Enter a valid payment and status'});const entry={id:p.id||crypto.randomUUID(),date:String(p.date||''),amount:Number(p.amount),status:p.status,method:String(p.method||''),remarks:String(p.remarks||''),invoiceNo:String(p.invoiceNo||''),updatedBy:user.name};target.payments=[...(target.payments||[]).filter(x=>x.id!==entry.id),entry];}
-        if(body.invoice)target.invoices=[...(target.invoices||[]),{...body.invoice,id:crypto.randomUUID(),paymentConfirmed:false}];
+        const target=store.orderBook.find(o=>o.id===order.id);
+        if(body.registerEdit){
+          const edit=body.registerEdit;
+          if(!['payment','invoice'].includes(edit.kind))return d.send(res,400,{error:'Invalid register row'});
+          const row=(edit.kind==='payment'?target.payments:target.invoices)?.find(row=>row.id===edit.id);
+          if(!row)return d.send(res,404,{error:'Payment register row not found'});
+          if(edit.method!==undefined&&!['Cash','Cheque','Bank Transfer'].includes(edit.method))return d.send(res,400,{error:'Choose Cash, Cheque or Bank Transfer'});
+          if(edit.method!==undefined)row.method=edit.method;
+          if(edit.remarks!==undefined)row.remarks=String(edit.remarks).slice(0,2000);
+          row.updatedBy=user.name;project.workspace=w;await d.writeSalesCrm(store);return d.send(res,200,{ok:true});
+        }
+        if(target.paymentTrackingVersion!==2){target.legacyPaymentReceived=num(target.paymentReceived);target.paymentTrackingVersion=2;}
+        if(body.payment) {const p=body.payment; if(!Number.isFinite(Number(p.amount))||Number(p.amount)<=0||!['Received','Pending'].includes(p.status))return d.send(res,400,{error:'Enter a valid payment and status'});const entry={id:p.id||crypto.randomUUID(),date:String(p.date||''),amount:Number(p.amount),status:p.status,method:String(p.method||'Cash'),remarks:String(p.remarks||''),invoiceNo:String(p.invoiceNo||''),updatedBy:user.name};target.payments=[...(target.payments||[]).filter(x=>x.id!==entry.id),entry];}
+        if(body.invoice)target.invoices=[...(target.invoices||[]),{...body.invoice,id:crypto.randomUUID(),method:'Cash',paymentConfirmed:false}];
         if(body.quotationNo!==undefined||body.selectionNo!==undefined){
           const choices=await referenceOptions(project,visible,user,store);
           if(body.quotationNo!==undefined){

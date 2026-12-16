@@ -158,3 +158,26 @@ test('BOQ stock uses current inventory quantities with standard model matching',
  f.store().projects[0].boq[0].model='M-O_D EL';assert.equal((await f.call('boq')).body.rows[0].stock,7);
  f.deps.computeInventory=()=>({stockByModel:{}});assert.equal((await f.call('boq')).body.rows[0].stock,0);
 });
+
+
+test('register edits update canonical order rows without changing historical receipts',async()=>{
+ const f=fixture(),order=f.store().orderBook[0];
+ order.invoices=[{id:'i',invoiceNo:'INV',totalAmount:300,remarks:'Old'}];
+ order.payments=[{id:'pay',amount:50,status:'Pending',method:'Cheque'}];
+ assert.equal((await f.call('order',{registerEdit:{kind:'invoice',id:'i',method:'Bank Transfer',remarks:''}})).status,200);
+ let result=(await f.call('order')).body.order;
+ assert.equal(result.invoices[0].method,'Bank Transfer');assert.equal(result.invoices[0].remarks,'');
+ assert.equal(result.paymentReceived,300);assert.equal(result.paymentTrackingVersion,undefined);
+ assert.equal((await f.call('order',{registerEdit:{kind:'payment',id:'pay',method:'Cash',remarks:'Paid at desk'}})).status,200);
+ result=(await f.call('order')).body.order;assert.equal(result.payments[0].remarks,'Paid at desk');assert.equal(result.payments[0].status,'Pending');assert.equal(result.paymentReceived,300);
+ assert.equal((await f.call('order',{registerEdit:{kind:'invoice',id:'missing',method:'Cash'}})).status,404);
+ assert.equal((await f.call('order',{registerEdit:{kind:'invoice',id:'i',method:'Other'}})).status,400);
+ f.store().orderBook[0].invoices[0].totalAmount=400;f.store().orderBook[0].paymentReceived=400;
+ assert.equal((await f.call('order')).body.order.invoices[0].totalAmount,400);
+ assert.equal((await f.call('order')).body.order.paymentReceived,400);
+});
+
+test('new invoice uploads default to cash without confirming payment',async()=>{
+ const f=fixture();assert.equal((await f.call('order',{invoice:{invoiceNo:'NEW',totalAmount:250,method:'Cheque'}})).status,200);
+ const order=(await f.call('order')).body.order;assert.equal(order.invoices[0].method,'Cash');assert.equal(order.invoices[0].paymentConfirmed,false);assert.equal(order.paymentReceived,300);
+});

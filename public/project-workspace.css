@@ -375,3 +375,17 @@ body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions img {
   .pw-dialog .pw-form { grid-template-columns: 1fr; }
   .pw-workspace table { min-width: 460px; }
 }
+
+/* Compact editable payment register. */
+.pw-payments table { min-width: 780px; table-layout: fixed; }
+.pw-payments th:nth-child(1) { width: 95px; }
+.pw-payments th:nth-child(2) { width: 125px; }
+.pw-payments th:nth-child(3) { width: 145px; }
+.pw-payments th:nth-child(4) { width: 225px; }
+.pw-payments td:last-child { text-align: left; }
+.pw-method-tags { display: flex; justify-content: center; gap: 4px; }
+.pw-workspace .pw-method-tags button { padding: 3px 7px; min-height: 25px; border-radius: 12px; font-size: 11px; white-space: nowrap; background: #f8fbff; color: #64748b; }
+.pw-workspace .pw-method-tags button[aria-pressed="true"] { background: #e7f0ff; color: #0755c9; border-color: #8bb5ff; }
+.pw-workspace .pw-register-remarks { width: 100%; min-width: 140px; font-weight: 400; }
+.pw-register-state { display: block; color: #7b8da9; font-size: 10px; }
+.pw-register-state:empty { display: none; }
