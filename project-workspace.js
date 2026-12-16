@@ -51,8 +51,10 @@ function createProjectWorkspace(d) {
     const totalCost = rows.some(r => r.cost == null) ? null : rows.reduce((s,r) => s+r.qty*r.cost,0);
     const quoteSubtotal = quote?.manualSubtotal != null && String(quote.manualSubtotal).trim() !== '' ? num(quote.manualSubtotal) : (quote?.items||[]).reduce((s,i)=>s+num(i.qty)*num(i.unitPrice),0);
     const quoteTotal = quote ? Math.max(0,quoteSubtotal-num(quote.discount)) : null;
-    const quotedOverride = !sheet && quote ? quoteTotal : null;
-    const totalOverride = w.quotationId&&quote&&w.quotationSellingSourceId!==quote.id ? quoteTotal : w.costingDraft ? w.costingDraft.totalSale : w.sellingTotal ?? quotedOverride;
+    const savedTotal=w.costingDraft?w.costingDraft.totalSale:w.sellingTotal;
+    const hasSavedTotal=savedTotal!=null&&savedTotal!=='';
+    const hasSavedRowTotal=!!(sheet||w.costingDraft)&&rows.length>0&&rows.every(r=>r.selling!=null);
+    const totalOverride=hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
     const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
@@ -139,7 +141,17 @@ function createProjectWorkspace(d) {
             const no=String(body.quotationNo).trim(),selected=choices.quotations.find(q=>body.quotationId?q.id===body.quotationId:key(q.no)===key(no));
             if(body.quotationId&&(!selected||key(selected.no)!==key(no))||!selected&&no&&visible.quotations.some(q=>key(q.no||q.quotationNo)===key(no)))return d.send(res,400,{error:'Select a quotation belonging to this customer and project'});
             if(choices.usedQuotes?.has('no:'+key(no))||body.quotationId&&choices.usedQuotes?.has('id:'+body.quotationId))return d.send(res,400,{error:'This quotation is already assigned to another project'});
-            if(selected&&w.quotationSellingSourceId!==selected.id){const source=visible.quotations.find(q=>q.id===selected.id);w.sellingTotal=quotationNet(source);w.quotationSellingSourceId=selected.id;if(w.costingDraft)w.costingDraft.totalSale=w.sellingTotal;}
+            if(selected&&w.quotationSellingSourceId!==selected.id){
+              let existingTotal=w.costingDraft?w.costingDraft.totalSale:w.sellingTotal;
+              if(existingTotal==null||existingTotal===''){
+                const savedSheet=w.costingDraft?null:(await d.readCostingSheets()).sheets.find(s=>s.id===(w.costingSheetId||quote?.sourceCostingSheetId));
+                const savedRows=w.costingDraft?.rows||savedSheet?.rows||[];
+                const prices=(project.boq||[]).map(b=>({qty:num(b.qty??b.quantity),row:savedRows.find(r=>key(r.model)===key(b.model||b.modelNo))}));
+                if(prices.length&&prices.every(p=>p.row?.selling!=null||p.row?.sellingPrice!=null))existingTotal=prices.reduce((sum,p)=>sum+p.qty*num(p.row.selling??p.row.sellingPrice),0);
+              }
+              if(existingTotal==null||existingTotal===''){w.sellingTotal=quotationNet(visible.quotations.find(q=>q.id===selected.id));if(w.costingDraft)w.costingDraft.totalSale=w.sellingTotal;}
+              w.quotationSellingSourceId=selected.id;
+            }
             target.quotationNo=selected?.no||no;
             if(selected)w.quotationId=selected.id;else delete w.quotationId;
           }

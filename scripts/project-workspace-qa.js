@@ -62,6 +62,7 @@ for(const tab of ['BOQ','Costing','Payments','Documents']){await page.locator('.
   assert.equal(await page.getByRole('spinbutton',{name:'Total selling price',exact:true}).inputValue(),'1200');
   page.off('request',countPost);
 }if(tab==='Documents'){await page.getByRole('button',{name:'Upload Files',exact:true}).click();await page.locator('[data-pw-modal] [type=file]').setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nsynthetic test only')});await page.locator('[data-pw-modal] button[type=submit]').click();await page.waitForFunction(()=>!document.querySelector('[data-pw-modal]'));await page.getByRole('button',{name:'synthetic.pdf',exact:true}).waitFor();await page.getByRole('button',{name:'synthetic.pdf',exact:true}).click();await page.locator('.pw-preview iframe').waitFor();await page.getByRole('button',{name:'Close preview',exact:true}).click();await page.getByLabel('Document actions',{exact:true}).click();await page.getByRole('button',{name:'Rename',exact:true}).click();await page.locator('[data-pw-modal] [name=name]').fill('Reviewed document.pdf');await page.locator('[data-pw-modal] button[type=submit]').click();await page.waitForFunction(()=>!document.querySelector('[data-pw-modal]'));await page.getByRole('button',{name:'Reviewed document.pdf',exact:true}).waitFor();}if(tab==='Payments'){
+const priorSellingTotal=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-project/costing').then(r=>r.json()).then(d=>d.totalSale));
 const referencesSaved=()=>page.waitForSelector('[data-pw-reference-status][data-state=saved]');
 assert.equal(await page.getByRole('button',{name:'Save References',exact:true}).count(),0);
 assert.equal(await page.getByRole('button',{name:'Link Existing Record',exact:true}).count(),0);
@@ -75,7 +76,7 @@ assert.equal(await page.getByRole('option',{name:'SEL-OTHER-CUSTOMER',exact:fals
 await page.getByRole('option',{name:'SEL-TEST',exact:false}).click();
 await page.getByLabel('Supplier',{exact:true}).fill('Daikin Middle East FZE');
 await referencesSaved();
-const quotationCosting=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-project/costing').then(r=>r.json()));assert.equal(quotationCosting.totalSale,1400);assert.equal(quotationCosting.totalOverride,1400);
+const quotationCosting=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-project/costing').then(r=>r.json()));assert.equal(quotationCosting.totalSale,priorSellingTotal??1400);
 const otherReferences=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-other/order').then(r=>r.json()));assert.equal(otherReferences.references.quotations.some(q=>q.no==='Q-TEST'),false);assert.equal(otherReferences.references.selections.some(p=>p.no==='SEL-TEST'),false);
 let linked=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-project/order').then(r=>r.json()));assert.equal(linked.order.supplier,'Daikin Middle East FZE');assert.equal(linked.order.quotationNo,'Q-TEST');assert.equal(linked.order.selectionNo,'SEL-TEST');assert.equal(linked.order.selectionWorkflowId,'selection-test');
 await page.waitForSelector('.pw-order-fields input[name=supplier]');

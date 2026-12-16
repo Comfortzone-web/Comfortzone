@@ -104,7 +104,7 @@ test('choosing a quotation retains saved project prices and honors the explicit 
  f.costing().sheets.unshift({id:'quote-sheet',customer:'Customer',rows:[{model:'MODEL',increasedFinalPrice:999,sellingPrice:2000}]});
  f.store().quotations=[{id:'chosen',no:'Q-CHOSEN',customer:'Customer',sourceCostingSheetId:'quote-sheet',manualSubtotal:'1,000',discount:100,date:'2025-01-01'},{id:'newer',no:'Q-NEWER',customer:'Customer',salesProjectId:'p',date:'2026-01-01'}];
  await f.call('order',{quotationNo:'Q-CHOSEN',quotationId:'chosen'});
- const result=(await f.call('costing')).body;assert.equal(result.sheetId,sheetId);assert.equal(result.rows[0].cost,100);assert.equal(result.totalSale,900);assert.equal(f.store().projects[0].workspace.quotationId,'chosen');
+ const result=(await f.call('costing')).body;assert.equal(result.sheetId,sheetId);assert.equal(result.rows[0].cost,100);assert.equal(result.totalSale,400);assert.equal(f.store().projects[0].workspace.quotationId,'chosen');
 });
 
 
@@ -121,11 +121,21 @@ test('references assigned to another project are excluded and rejected on save',
  assert.equal((await f.call('links',{quotationId:'claimed'})).status,403);
 });
 
-test('an existing linked quotation prefills its net total and a later manual bulk edit is retained',async()=>{
+test('an existing linked quotation preserves the existing selling total and later bulk edits',async()=>{
  const f=fixture();await f.call('costing',{rows:[{cost:100,selling:200}],totalSale:400});
  f.store().quotations.push({id:'q',no:'Q-NET',customer:'Customer',manualSubtotal:'2,000',discount:100,items:[{qty:1,unitPrice:2500}]});f.store().projects[0].workspace.quotationId='q';
- let result=(await f.call('costing')).body;assert.equal(result.totalOverride,1900);assert.equal(result.totalSale,1900);assert.equal(result.rows[0].cost,100);
+ let result=(await f.call('costing')).body;assert.equal(result.totalOverride,400);assert.equal(result.totalSale,400);assert.equal(result.rows[0].cost,100);
  await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:100,selling:200}],totalSale:1700});
  await f.call('order',{quotationNo:'Q-NET',quotationId:'q',supplier:'Daikin'});
  result=(await f.call('costing')).body;assert.equal(result.totalSale,1700);
+});
+
+
+test('quotation fills an empty selling total but preserves zero and unfinished manual totals',async()=>{
+ for(const value of [null,0,777]){
+  const f=fixture();f.store().quotations.push({id:'q',no:'Q-NET',customer:'Customer',manualSubtotal:1000,discount:100});
+  await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:null,selling:null}],totalSale:value});
+  await f.call('order',{quotationNo:'Q-NET',quotationId:'q'});
+  const result=(await f.call('costing')).body;assert.equal(result.totalSale,value==null?900:value);assert.equal(result.totalOverride,value==null?900:value);
+ }
 });
