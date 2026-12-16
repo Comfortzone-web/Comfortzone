@@ -119,7 +119,7 @@
     wrapper.querySelector('[data-pw-reference-empty]').hidden=options.some(option=>!option.hidden);
     wrapper.querySelector('[role=listbox]').hidden=false;input.setAttribute('aria-expanded','true');
   }
-  document.addEventListener('click',e=>{if(!e.target.closest('[data-pw-reference]'))closeReferences();});
+  document.addEventListener('click',e=>{const wrapper=e.target.closest('[data-pw-reference]');if(!wrapper)closeReferences();else if(e.target.matches('input'))openReference(wrapper,true);});
   document.addEventListener('focusin',e=>{if(!e.target.closest('[data-pw-reference]'))closeReferences();});
   document.addEventListener('input',e=>{const wrapper=e.target.closest('[data-pw-reference]');if(wrapper&&e.target.matches('input')){e.target.dataset.recordId='';openReference(wrapper);}});
   document.addEventListener('keydown',e=>{
@@ -158,7 +158,7 @@
       if(save.userId!==currentUser?.id||referenceSaves.get(id)!==save)return;
       if(save.revision===revision){
         save.dirty=false;save.status='saved';
-        for(const k of S.cache.keys())if(k.startsWith(id+':')&&k!==id+':order')S.cache.delete(k);
+        for(const k of S.cache.keys())if(k.endsWith(':order')&&k!==id+':order'||k.startsWith(id+':')&&k!==id+':order')S.cache.delete(k);
         try{const latest=await api(`/api/project-workspace/${encodeURIComponent(id)}/order`);if(save.revision===revision&&save.userId===currentUser?.id&&referenceSaves.get(id)===save){save.view=structuredClone(latest);S.cache.set(id+':order',latest);}}catch{/* The reference write already succeeded. */}
       }
     }catch(error){save.status='error';save.error=error.message;}

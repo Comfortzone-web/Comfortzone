@@ -5,15 +5,26 @@ const margin = (sale, cost) => sale > 0 ? (sale - cost) / sale * 100 : null;
 const received = order => order?.paymentTrackingVersion === 2
   ? num(order.legacyPaymentReceived) + (order.payments || []).filter(p => p.status === 'Received').reduce((s,p) => s + num(p.amount), 0)
   : num(order?.paymentReceived);
+const quotationNet = quote => Math.max(0,(quote.manualSubtotal!=null&&String(quote.manualSubtotal).trim()!==''?num(quote.manualSubtotal):(quote.items||[]).reduce((sum,item)=>sum+num(item.qty)*num(item.unitPrice),0))-num(quote.discount));
 function createProjectWorkspace(d) {
   let queue = Promise.resolve();
-  async function referenceOptions(project,visible,user){
+  async function referenceOptions(project,visible,user,store){
     if(!key(project.customer))return {quotations:[],selections:[]};
-    const quotations=visible.quotations.filter(q=>(q.no||q.quotationNo)&&key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id));
+    const usedQuotes=new Set(),usedSelections=new Set();
+    for(const other of store.projects.filter(p=>p.id!==project.id)){
+      const order=store.orderBook.find(o=>o.id===other.workspace?.orderId||other.orderBookNo&&key(o.orderNo)===key(other.orderBookNo)||key(o.projectNo)&&key(o.projectNo)===key(other.projectNo)&&key(o.customer)===key(other.customer));
+      if(other.workspace?.quotationId)usedQuotes.add('id:'+other.workspace.quotationId);
+      if(order?.quotationNo)usedQuotes.add('no:'+key(order.quotationNo));
+      const linkedQuotes=store.quotations.filter(q=>q.id===other.workspace?.quotationId||q.salesProjectId===other.id||order?.quotationNo&&key(q.no||q.quotationNo)===key(order.quotationNo));
+      for(const linkedQuote of linkedQuotes){usedQuotes.add('id:'+linkedQuote.id);usedQuotes.add('no:'+key(linkedQuote.no||linkedQuote.quotationNo));const selection=linkedQuote.dxSelectionNumber||linkedQuote.selectionNo;if(selection)usedSelections.add('no:'+key(selection));if(linkedQuote.sourceDxWorkflowId)usedSelections.add('id:'+linkedQuote.sourceDxWorkflowId);}
+      if(order?.selectionWorkflowId)usedSelections.add('id:'+order.selectionWorkflowId);
+      if(order?.selectionNo)usedSelections.add('no:'+key(order.selectionNo));
+    }
+    const quotations=visible.quotations.filter(q=>(q.no||q.quotationNo)&&key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)&&!usedQuotes.has('id:'+q.id)&&!usedQuotes.has('no:'+key(q.no||q.quotationNo)));
     const workflows=d.listProjects?await d.listProjects('',false,user):[];
-    const selections=workflows.filter(p=>key(p.customer)===key(project.customer)&&p.selectionNumber).map(p=>({id:p.id,no:p.selectionNumber,project:p.project||p.title||''}));
-    for(const q of quotations){const no=q.dxSelectionNumber||q.selectionNo;if(no&&!selections.some(p=>key(p.no)===key(no)))selections.push({id:'',no,project:q.project||''});}
-    return {quotations:quotations.map(q=>({id:q.id,no:q.no||q.quotationNo,project:q.project||'',selectionNo:q.dxSelectionNumber||q.selectionNo||''})),selections};
+    const selections=workflows.filter(p=>key(p.customer)===key(project.customer)&&p.selectionNumber&&!usedSelections.has('id:'+p.id)&&!usedSelections.has('no:'+key(p.selectionNumber))).map(p=>({id:p.id,no:p.selectionNumber,project:p.project||p.title||''}));
+    for(const q of quotations){const no=q.dxSelectionNumber||q.selectionNo;if(no&&!usedSelections.has('no:'+key(no))&&!selections.some(p=>key(p.no)===key(no)))selections.push({id:'',no,project:q.project||''});}
+    return {usedQuotes,usedSelections,quotations:quotations.map(q=>({id:q.id,no:q.no||q.quotationNo,project:q.project||'',selectionNo:q.dxSelectionNumber||q.selectionNo||''})),selections};
   }
   async function run(req,res,url,user) {
     const match = url.pathname.match(/^\/api\/project-workspace\/([^/]+)(?:\/(.*))?$/);
@@ -41,7 +52,7 @@ function createProjectWorkspace(d) {
     const quoteSubtotal = quote?.manualSubtotal != null && String(quote.manualSubtotal).trim() !== '' ? num(quote.manualSubtotal) : (quote?.items||[]).reduce((s,i)=>s+num(i.qty)*num(i.unitPrice),0);
     const quoteTotal = quote ? Math.max(0,quoteSubtotal-num(quote.discount)) : null;
     const quotedOverride = !sheet && quote ? quoteTotal : null;
-    const totalOverride = w.costingDraft ? w.costingDraft.totalSale : w.sellingTotal ?? quotedOverride;
+    const totalOverride = w.quotationId&&quote&&w.quotationSellingSourceId!==quote.id ? quoteTotal : w.costingDraft ? w.costingDraft.totalSale : w.sellingTotal ?? quotedOverride;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
     const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
@@ -73,7 +84,7 @@ function createProjectWorkspace(d) {
       if(part==='links') return d.send(res,200,{orders:visible.orderBook.filter(o=>(!o.projectNo||key(o.projectNo)===key(project.projectNo))&&key(o.customer)===key(project.customer)),sheets:sheets.filter(s=>key(s.customer)===key(project.customer)).map(s=>({id:s.id,title:s.title,customer:s.customer})),quotes:visible.quotations.filter(q=>key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)).map(q=>({id:q.id,no:q.no}))});
       if(part==='costing')return d.send(res,200,{rows,totalCost,totalSale,totalOverride:totalOverride??null,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable});
       if(part==='boq')return d.send(res,200,{rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))});
-      if(part==='order')return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:await referenceOptions(project,visible,user),editable});
+      if(part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:{quotations,selections},editable});}
       if(part==='documents')return d.send(res,200,{documents:docs});
       const {linkedOrderPayment,workspace,...safeProject}=visible.projects.find(p=>p.id===project.id);
       return d.send(res,200,{project:safeProject,order:order?{orderNo:order.orderNo,date:order.date,supplier:order.supplier,orderValue:order.orderValue,paymentReceived:received(order)}:null,totalCost:costingRestricted?null:totalCost,totalSale:costingRestricted?null:totalSale,margin:costingRestricted||totalCost==null||totalSale==null?null:margin(totalSale,totalCost),boq,documentCount:docs.length,editable});
@@ -95,12 +106,13 @@ function createProjectWorkspace(d) {
       if(part==='links') {
         if(body.orderId) {const linked=visible.orderBook.find(o=>o.id===body.orderId);if(!linked||key(linked.customer)!==key(project.customer)||linked.projectNo&&key(linked.projectNo)!==key(project.projectNo))return d.send(res,400,{error:'Choose an accessible unlinked order for this customer'});linked.projectNo=project.projectNo;project.orderBookNo=linked.orderNo;w.orderId=linked.id;}
         if(body.costingSheetId) {if(!sheets.some(s=>s.id===body.costingSheetId&&key(s.customer)===key(project.customer)))return d.send(res,403,{error:'Costing unavailable for this customer'});w.costingSheetId=body.costingSheetId;}
-        if(body.quotationId) {if(!visible.quotations.some(q=>q.id===body.quotationId&&key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)))return d.send(res,403,{error:'Quotation unavailable for this project'});w.quotationId=body.quotationId;}
+        if(body.quotationId) {if(!(await referenceOptions(project,visible,user,store)).quotations.some(q=>q.id===body.quotationId))return d.send(res,403,{error:'Quotation unavailable for this project'});w.quotationId=body.quotationId;}
       } else if(part==='costing') {
         if(w.costingSheetId&&!sheet)return d.send(res,403,{error:'Costing access denied'});
         if(!Array.isArray(body.rows)||body.rows.length!==rows.length||body.rows.some((r,i)=>r.model!==undefined&&key(r.model)!==key(rows[i].model)||r.qty!==undefined&&Number(r.qty)!==rows[i].qty))return d.send(res,400,{error:'BOQ changed. Reload costing.'});
         const next=rows.map((r,i)=>({...r,cost:body.rows[i].cost==null||body.rows[i].cost===''?null:Number(body.rows[i].cost),selling:body.rows[i].selling==null||body.rows[i].selling===''?null:Number(body.rows[i].selling)}));
         if(next.some(r=>r.cost!=null&&(!Number.isFinite(r.cost)||r.cost<0)||r.selling!=null&&(!Number.isFinite(r.selling)||r.selling<0)))return d.send(res,400,{error:'Prices must be valid non-negative numbers'});
+        if(w.quotationId)w.quotationSellingSourceId=w.quotationId;
         const hasTotal=body.totalSale!==null&&body.totalSale!==''&&body.totalSale!==undefined,total=hasTotal?Number(body.totalSale):null;
         if(hasTotal&&(!Number.isFinite(total)||total<0))return d.send(res,400,{error:'Invalid selling total'});
         const incomplete=next.some(r=>r.cost==null)||!hasTotal&&next.some(r=>r.selling==null);
@@ -122,16 +134,19 @@ function createProjectWorkspace(d) {
         if(body.payment) {const p=body.payment; if(!Number.isFinite(Number(p.amount))||Number(p.amount)<=0||!['Received','Pending'].includes(p.status))return d.send(res,400,{error:'Enter a valid payment and status'});const entry={id:p.id||crypto.randomUUID(),date:String(p.date||''),amount:Number(p.amount),status:p.status,method:String(p.method||''),remarks:String(p.remarks||''),invoiceNo:String(p.invoiceNo||''),updatedBy:user.name};target.payments=[...(target.payments||[]).filter(x=>x.id!==entry.id),entry];}
         if(body.invoice)target.invoices=[...(target.invoices||[]),{...body.invoice,id:crypto.randomUUID(),paymentConfirmed:false}];
         if(body.quotationNo!==undefined||body.selectionNo!==undefined){
-          const choices=await referenceOptions(project,visible,user);
+          const choices=await referenceOptions(project,visible,user,store);
           if(body.quotationNo!==undefined){
             const no=String(body.quotationNo).trim(),selected=choices.quotations.find(q=>body.quotationId?q.id===body.quotationId:key(q.no)===key(no));
             if(body.quotationId&&(!selected||key(selected.no)!==key(no))||!selected&&no&&visible.quotations.some(q=>key(q.no||q.quotationNo)===key(no)))return d.send(res,400,{error:'Select a quotation belonging to this customer and project'});
+            if(choices.usedQuotes?.has('no:'+key(no))||body.quotationId&&choices.usedQuotes?.has('id:'+body.quotationId))return d.send(res,400,{error:'This quotation is already assigned to another project'});
+            if(selected&&w.quotationSellingSourceId!==selected.id){const source=visible.quotations.find(q=>q.id===selected.id);w.sellingTotal=quotationNet(source);w.quotationSellingSourceId=selected.id;if(w.costingDraft)w.costingDraft.totalSale=w.sellingTotal;}
             target.quotationNo=selected?.no||no;
             if(selected)w.quotationId=selected.id;else delete w.quotationId;
           }
           if(body.selectionNo!==undefined){
             const no=String(body.selectionNo).trim(),selected=choices.selections.find(p=>body.selectionId?p.id===body.selectionId:key(p.no)===key(no));
             if(body.selectionId&&(!selected||key(selected.no)!==key(no)))return d.send(res,400,{error:'Select a selection belonging to this customer'});
+            if(choices.usedSelections?.has('no:'+key(no))||body.selectionId&&choices.usedSelections?.has('id:'+body.selectionId))return d.send(res,400,{error:'This selection is already assigned to another project'});
             target.selectionNo=selected?.no||no;target.selectionWorkflowId=selected?.id||'';
           }
         }
