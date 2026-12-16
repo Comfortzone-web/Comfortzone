@@ -5454,7 +5454,9 @@ function salesOrderBookDetailPanel(order) {
       <section class="pipeline-detail-section">
         <h4>Payment Records</h4>
         <div class="order-book-mini-table">
-          ${(order.invoices || []).map((invoice, index) => `<div>${invoice.fileData ? `<button class="pipeline-link" data-menu-action="download-order-book-invoice" data-menu-id="${escapeHtml(order.id)}" data-invoice-index="${index}">${escapeHtml(invoice.invoiceNo || invoice.fileName || "Invoice")}</button>` : `<span>${escapeHtml(invoice.invoiceNo || "Payment")}</span>`}<span>${escapeHtml(invoice.invoiceDate || "")}</span><span>${invoice.totalAmount ? salesMoney(invoice.totalAmount) : "-"}</span><span>${escapeHtml(invoice.remarks || "")}</span></div>`).join("") || `<p class="pipeline-muted">No payments recorded yet.</p>`}
+          ${(order.invoices || []).map((invoice, index) => `<div>${invoice.fileData ? `<button class="pipeline-link" data-menu-action="download-order-book-invoice" data-menu-id="${escapeHtml(order.id)}" data-invoice-index="${index}">${escapeHtml(invoice.invoiceNo || invoice.fileName || "Invoice")}</button>` : `<span>${escapeHtml(invoice.invoiceNo || "Payment")}</span>`}<span>${escapeHtml(invoice.invoiceDate || "")}</span><span>${invoice.totalAmount ? salesMoney(invoice.totalAmount) : "-"}</span><span>${escapeHtml(invoice.remarks || "")}</span></div>`).join("")}
+          ${(order.payments||[]).map(payment=>`<div><span>${escapeHtml(payment.invoiceNo||'Payment')}</span><span>${escapeHtml(payment.date||'')}</span><span>${salesMoney(payment.amount)}</span><span>${escapeHtml(payment.method||'Cash')} · ${escapeHtml(payment.remarks||'')}</span></div>`).join('')}
+          ${!(order.invoices||[]).length&&!(order.payments||[]).length?'<p class="pipeline-muted">No payments recorded yet.</p>':''}
         </div>
       </section>
       <section class="pipeline-detail-section">
@@ -5579,7 +5581,8 @@ async function saveOrderBookInBackground(payload) {
     });
     salesCrmState = { ...salesData(), orderBook: orders, projects, nextOrderBookNo: response.nextOrderBookNo };
     salesCrmLoadedAt = Date.now();
-    salesOrderBookDetailId = visible ? response.savedItemId : "";
+    window.projectWorkspace?.updateOrder?.(response.savedItem);
+    if(!visible&&salesOrderBookDetailId===response.savedItemId)salesOrderBookDetailId="";
     if (activeView === "salesDesk" && salesDeskScreen === "orderBook") renderSalesDesk();
     showOrderBookSaveNotice(payload.id, "saved", `Order ${response.savedOrderNo || payload.orderNo} saved`);
   } catch (error) {
@@ -5664,11 +5667,17 @@ function openOrderBookForm(orderId = "", draft = null) {
   });
   modal.querySelector("#scanOrderBookInvoiceBtn")?.addEventListener("click", () => scanOrderBookInvoiceIntoForm(modal));
   modal.querySelector("#addOrderBookPaymentBtn")?.addEventListener("click", () => {
+    if(item.paymentTrackingVersion===2){
+      const body=modal.querySelector('[data-order-payment-rows]');body.querySelector('.order-book-empty-row')?.remove();
+      body.insertAdjacentHTML('beforeend',orderBookPaymentRowHtml({id:crypto.randomUUID(),date:new Date().toISOString().slice(0,10),amount:'',method:'Cash',status:'Pending'}));
+      body.lastElementChild.querySelector('[data-payment-field="amount"]').focus();return;
+    }
     const body = modal.querySelector("#orderBookInvoiceRows");
     body.querySelector(".order-book-empty-row")?.remove();
     body.insertAdjacentHTML("beforeend", orderBookInvoiceRowHtml({ id: `manual-${Date.now()}-${Math.random().toString(36).slice(2)}` }));
     body.lastElementChild?.querySelector('[data-order-invoice-field="totalAmount"]')?.focus();
   });
+  modal.addEventListener("change",event=>{if(event.target.matches('.payment-status-select')){event.target.classList.toggle('is-received',event.target.value==='Received');event.target.classList.toggle('is-pending',event.target.value==='Pending');const row=event.target.closest('tr'),locked=event.target.value==='Received';row.querySelectorAll('input[data-payment-field]:not([data-payment-field=remarks]),input[data-order-invoice-field]:not([data-order-invoice-field=remarks])').forEach(field=>field.disabled=locked);setPaymentDateLocked(row,locked);if(locked)row.querySelector('.payment-row-remove')?.remove();else if(!row.querySelector('.payment-row-remove'))row.querySelector('.payment-remarks-cell').insertAdjacentHTML('beforeend',`<button type="button" class="payment-row-remove" ${row.hasAttribute('data-order-payment-row')?'data-delete-order-payment':'data-delete-order-invoice'} aria-label="Delete payment row">×</button>`);}});
   modal.addEventListener("input", event => {
     if (event.target.matches('[data-order-book-field="valueWithoutVat"]')) {
       const value = salesNumber(event.target.value);
@@ -5681,6 +5690,8 @@ function openOrderBookForm(orderId = "", draft = null) {
     if (event.target.matches('[data-order-book-field="orderValue"], [data-order-book-field="paymentReceived"], [data-order-invoice-field="totalAmount"]')) updateOrderBookStatusFromPayment(modal);
   });
   modal.addEventListener("click", event => {
+    const paymentDelete=event.target.closest("[data-delete-order-payment]");
+    if(paymentDelete){paymentDelete.closest("[data-order-payment-row]")?.remove();return;}
     const deleteButton = event.target.closest("[data-delete-order-invoice]");
     if (deleteButton) {
       deleteButton.closest("[data-order-invoice-row]")?.remove();
@@ -5690,7 +5701,10 @@ function openOrderBookForm(orderId = "", draft = null) {
   modal.querySelector("#saveOrderBookBtn").addEventListener("click", async () => {
     const button = modal.querySelector("#saveOrderBookBtn");
     if (button.disabled) return;
+    const invalidDate=[...modal.querySelectorAll('[data-payment-date-text]')].find(input=>paymentDateIso(input.value)===null);
+    if(invalidDate){invalidDate.setCustomValidity('Enter a valid date as DD/MM/YYYY.');invalidDate.reportValidity();return;}
     const payload = collectOrderBookPayload(modal, item);
+    if(payload.payments.some(payment=>!(payment.amount>0)))return alert("Enter a payment amount greater than zero.");
     if (!payload.orderNo || !payload.customer) return alert("Order No and customer are required.");
     if (payload.projectNo && (salesData().orderBook || []).some(order => order.id !== payload.id && norm(order.projectNo) === norm(payload.projectNo))) return alert(`Project No. ${payload.projectNo} is already linked to another order.`);
     if (!payload.salesPersonId) return alert("Select a sales person.");
@@ -5702,7 +5716,9 @@ function openOrderBookForm(orderId = "", draft = null) {
     if (!existing && payload.orderNo !== item.orderNo) payload.manualOrderNo = true;
     button.disabled = true;
     button.textContent = "Saving...";
+    salesOrderBookDetailId="";
     modal.remove();
+    if(activeView==="salesDesk"&&salesDeskScreen==="orderBook")renderSalesDesk();
     saveOrderBookInBackground(payload);
   });
 }
@@ -5835,48 +5851,51 @@ function orderBookInvoicePaymentsSection(item) {
   return `
     <section class="sales-lead-form-section order-book-payments-section">
       <div class="order-book-section-head">
-        <h3>Payments</h3>
+        <div class="order-book-payment-heading"><h3>Payment Register<span class="payment-reading-spinner" data-order-invoice-progress role="status" aria-label="Reading invoice" hidden></span></h3><small id="orderBookInvoiceScanStatus" class="order-book-scan-status">Upload an invoice to fill payment details.</small></div>
         <div class="order-book-payment-actions"><button type="button" class="sales-secondary" id="addOrderBookPaymentBtn">Add Payment</button><button type="button" class="sales-secondary" id="scanOrderBookInvoiceBtn">Upload Invoice</button></div>
       </div>
-      <small id="orderBookInvoiceScanStatus" class="order-book-scan-status">Upload invoice to auto-fill payment received. If total is unclear, amount stays blank.</small>
       <div class="order-book-payment-table-wrap">
         <table class="order-book-payment-table">
           <thead>
             <tr>
               <th>Invoice Date</th>
-              <th>Payment Received</th>
-              <th>Remarks</th>
+              <th>Payment (AED)</th>
               <th>Invoice</th>
-              <th>Action</th>
+              <th>Status</th>
+              <th>Remarks</th>
             </tr>
           </thead>
-          <tbody id="orderBookInvoiceRows">
-            ${invoices.map(orderBookInvoiceRowHtml).join("") || `<tr class="order-book-empty-row"><td colspan="5">No invoices uploaded.</td></tr>`}
+          <tbody id="orderBookInvoiceRows" data-order-payment-rows>
+            ${invoices.map(orderBookInvoiceRowHtml).join("")}${(item.payments||[]).map(orderBookPaymentRowHtml).join("")}${!invoices.length&&!(item.payments||[]).length?`<tr class="order-book-empty-row"><td colspan="5">No payments recorded.</td></tr>`:""}
           </tbody>
         </table>
       </div>
+
     </section>
   `;
 }
 
+function orderBookPaymentStatusSelect(status,field,locked=false) {
+  return `<select class="payment-status-select ${status==='Received'?'is-received':'is-pending'}" ${field} aria-label="Payment status" >${['Received','Pending'].map(value=>`<option ${value===status?'selected':''}>${value}</option>`).join('')}</select>`;
+}
+function orderBookPaymentRowHtml(payment) {
+  const locked=payment.status==='Received';
+  return `<tr data-order-payment-row="${escapeHtml(payment.id)}"><td>${paymentDateInput(nativeDateValue(payment.date),'data-payment-field="date" aria-label="Payment date"',locked)}</td><td><input type="number" min="0.01" step="0.01" data-payment-field="amount" ${locked?'disabled':''} value="${escapeHtml(payment.amount)}"></td><td><input data-payment-field="invoiceNo" ${locked?'disabled':''} value="${escapeHtml(payment.invoiceNo||'')}"></td><td>${orderBookPaymentStatusSelect(payment.status||'Received','data-payment-field="status"',locked)}</td><td class="payment-remarks-cell"><input data-payment-field="remarks" value="${escapeHtml(payment.remarks||'')}">${locked?'':'<button type="button" class="payment-row-remove" data-delete-order-payment aria-label="Delete payment row">×</button>'}</td></tr>`;
+}
+
 function orderBookInvoiceRowHtml(invoice = {}) {
+  const status=invoice.status||(invoice.paymentConfirmed===false?'Pending':'Received');
+  const locked=status==='Received';
   const payload = escapeHtml(JSON.stringify({
-    id: invoice.id || String(Date.now()),
-    fileName: invoice.fileName || "",
-    fileType: invoice.fileType || "",
-    fileSize: invoice.fileSize || 0,
-    fileData: invoice.fileData || "",
-    invoiceNo: invoice.invoiceNo || ""
+    id: invoice.id || String(Date.now()),fileName: invoice.fileName || '',fileType: invoice.fileType || '',fileSize: invoice.fileSize || 0,fileData: invoice.fileData || '',invoiceNo: invoice.invoiceNo || '',method:invoice.method||'Cash',status,paymentConfirmed:invoice.paymentConfirmed===true
   }));
-  return `
-    <tr data-order-invoice-row data-invoice-payload="${payload}">
-      <td><input type="date" data-order-invoice-field="invoiceDate" value="${nativeDateValue(invoice.invoiceDate || invoice.date || "")}"></td>
-      <td><input data-order-invoice-field="totalAmount" inputmode="decimal" value="${escapeHtml(invoice.totalAmount ? String(invoice.totalAmount) : "")}"></td>
-      <td><input data-order-invoice-field="remarks" value="${escapeHtml(invoice.remarks || "")}"></td>
-      <td><span class="order-book-file-pill">${escapeHtml(invoice.fileName || invoice.invoiceNo || "Manual entry")}</span></td>
-      <td><button type="button" class="danger-button compact-danger" data-delete-order-invoice>Delete</button></td>
-    </tr>
-  `;
+  return `<tr data-order-invoice-row data-invoice-payload="${payload}">
+      <td>${paymentDateInput(nativeDateValue(invoice.invoiceDate||invoice.date),'data-order-invoice-field="invoiceDate" aria-label="Invoice date"',locked)}</td>
+      <td><input data-order-invoice-field="totalAmount" ${locked?'disabled':''} inputmode="decimal" value="${escapeHtml(invoice.totalAmount ? String(invoice.totalAmount) : invoice.amount!=null?String(invoice.amount):'')}"></td>
+      <td><span class="order-book-file-pill">${escapeHtml(invoice.fileName || invoice.invoiceNo || 'Manual entry')}</span></td>
+      <td>${orderBookPaymentStatusSelect(status,'data-order-invoice-field="status"',locked)}</td>
+      <td class="payment-remarks-cell"><input data-order-invoice-field="remarks" value="${escapeHtml(invoice.remarks || '')}">${locked?'':'<button type="button" class="payment-row-remove" data-delete-order-invoice aria-label="Delete payment row">×</button>'}</td>
+    </tr>`;
 }
 
 function orderBookField(key, label, value = "", type = "text", options = []) {
@@ -5931,7 +5950,20 @@ function collectOrderBookPayload(modal, base) {
       ? salesNumber(value)
       : key === "date" ? formatSalesDateInput(value) : value;
   });
-  payload.invoices = collectOrderBookInvoiceRows(modal);
+  payload.payments = [...modal.querySelectorAll('[data-order-payment-row]')].map(row=>{
+    const payment=(base.payments||[]).find(payment=>payment.id===row.dataset.orderPaymentRow);
+    const updated={...payment,id:row.dataset.orderPaymentRow,status:payment?.status||'Received'};
+    row.querySelectorAll('[data-payment-field]').forEach(input=>{updated[input.dataset.paymentField]=input.dataset.paymentField==='amount'?salesNumber(input.value):input.dataset.paymentField==='date'?paymentDateIso(input.value):input.value;});
+    return payment?.status==='Received'&&updated.status==='Received'?{...payment,remarks:updated.remarks}:updated;
+  });
+  payload.invoices = collectOrderBookInvoiceRows(modal).map(invoice=>{
+    const original=(base.invoices||[]).find(row=>row.id===invoice.id);
+    const originalStatus=original?.status||(original?.paymentConfirmed===false?'Pending':'Received');
+    const nextStatus=invoice.status||(invoice.paymentConfirmed===false?'Pending':'Received');
+    // Read-only cells must not rewrite the original values or attachment metadata.
+    if(original&&originalStatus==='Received'&&nextStatus==='Received')return {...original,remarks:invoice.remarks};
+    return {...original,...invoice};
+  });
   const invoicePaymentTotal = payload.invoices.reduce((sum, invoice) => sum + salesNumber(invoice.totalAmount), 0);
   payload.invoiceAmount = invoicePaymentTotal;
   if (payload.invoices.length && payload.paymentTrackingVersion !== 2) payload.paymentReceived = invoicePaymentTotal;
@@ -6049,11 +6081,15 @@ async function scanOrderBookInvoiceIntoForm(modal) {
   input.multiple = true;
   input.onchange = async () => {
     const files = Array.from(input.files || []);
-    if (!files.length) return;
+    if (!files.length||modal.dataset.invoiceScanning) return;
+    modal.dataset.invoiceScanning="true";
+    const progress=modal.querySelector("[data-order-invoice-progress]"),button=modal.querySelector("#scanOrderBookInvoiceBtn");
+    if(progress)progress.hidden=false;if(button)button.disabled=true;
     const status = modal.querySelector("#orderBookInvoiceScanStatus");
     const tbody = modal.querySelector("#orderBookInvoiceRows");
-    if (status) status.textContent = `Scanning ${files.length} invoice${files.length > 1 ? "s" : ""}...`;
+
     if (tbody) tbody.querySelector(".order-book-empty-row")?.remove();
+    try {
     for (const file of files) {
       try {
         const form = new FormData();
@@ -6069,6 +6105,8 @@ async function scanOrderBookInvoiceIntoForm(modal) {
           invoiceNo: extracted.invoiceNo || "",
           invoiceDate: formatSalesDateInput(extracted.invoiceDate || todaySalesDateInput()),
           totalAmount: salesNumber(extracted.totalAmount) || "",
+          status: "Received",
+          paymentConfirmed: true,
           remarks: ""
         };
         tbody?.insertAdjacentHTML("beforeend", orderBookInvoiceRowHtml(invoice));
@@ -6079,14 +6117,15 @@ async function scanOrderBookInvoiceIntoForm(modal) {
           ...storedFile,
           invoiceDate: todaySalesDateInput(),
           totalAmount: "",
+          status: "Pending",
+          paymentConfirmed: false,
           remarks: ""
         };
         tbody?.insertAdjacentHTML("beforeend", orderBookInvoiceRowHtml(invoice));
       }
     }
     updateOrderBookPaymentReceivedFromInvoices(modal);
-    if (status) status.textContent = "Invoice added. Verify payment amount before saving.";
-    toast("Invoice added. Review payment amount.");
+    } finally { delete modal.dataset.invoiceScanning;if(progress)progress.hidden=true;if(button)button.disabled=false; }
   };
   input.click();
 }

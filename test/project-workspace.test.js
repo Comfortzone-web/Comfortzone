@@ -162,7 +162,7 @@ test('BOQ stock uses current inventory quantities with standard model matching',
 
 test('register edits update canonical order rows without changing historical receipts',async()=>{
  const f=fixture(),order=f.store().orderBook[0];
- order.invoices=[{id:'i',invoiceNo:'INV',totalAmount:300,remarks:'Old'}];
+ order.invoices=[{id:'i',invoiceNo:'INV',totalAmount:300,remarks:'Old',status:'Pending'}];
  order.payments=[{id:'pay',amount:50,status:'Pending',method:'Cheque'}];
  assert.equal((await f.call('order',{registerEdit:{kind:'invoice',id:'i',method:'Bank Transfer',remarks:''}})).status,200);
  let result=(await f.call('order')).body.order;
@@ -180,4 +180,87 @@ test('register edits update canonical order rows without changing historical rec
 test('new invoice uploads default to cash without confirming payment',async()=>{
  const f=fixture();assert.equal((await f.call('order',{invoice:{invoiceNo:'NEW',totalAmount:250,method:'Cheque'}})).status,200);
  const order=(await f.call('order')).body.order;assert.equal(order.invoices[0].method,'Cash');assert.equal(order.invoices[0].paymentConfirmed,false);assert.equal(order.paymentReceived,300);
+});
+
+
+test('received rows keep status and remarks editable while protecting other fields',async()=>{
+ const f=fixture();await f.call('order',{invoice:{invoiceNo:'NEW',totalAmount:200}});
+ const invoice=(await f.call('order')).body.order.invoices[0];
+ assert.equal((await f.call('order',{registerEdit:{kind:'invoice',id:invoice.id,status:'Received'}})).status,200);
+ assert.equal((await f.call('order')).body.order.paymentReceived,500);
+ for(const patch of [{amount:999},{date:'2026-01-01'},{invoiceNo:'OTHER'}])assert.equal((await f.call('order',{registerEdit:{kind:'invoice',id:invoice.id,...patch}})).status,400);
+ assert.equal((await f.call('order',{registerEdit:{kind:'invoice',id:invoice.id,remarks:'Confirmed'}})).status,200);
+ await f.call('order',{payment:{id:'payment',amount:100,status:'Pending'}});
+ assert.equal((await f.call('order',{registerEdit:{kind:'payment',id:'payment',amount:150,invoiceNo:'EDIT'}})).status,200);
+ await f.call('order',{registerEdit:{kind:'payment',id:'payment',status:'Received'}});
+ assert.equal((await f.call('order')).body.order.paymentReceived,650);
+ assert.equal((await f.call('order',{payment:{id:'payment',amount:10,status:'Received'}})).status,400);
+ assert.equal((await f.call('order',{registerEdit:{kind:'payment',id:'payment',remarks:'Checked'}})).status,200);
+ assert.equal((await f.call('order',{registerEdit:{kind:'payment',id:'payment',remove:true}})).status,200);assert.equal((await f.call('order')).body.order.paymentReceived,500);
+});
+
+test('invoice reconciliation changes only the edited invoice contribution',()=>{
+ const {reconcileInvoiceReceipts}=require('../project-workspace');
+ const original={legacyPaymentReceived:500,invoices:[{id:'a',totalAmount:200},{id:'b',totalAmount:100,paymentConfirmed:false}]};
+ assert.equal(reconcileInvoiceReceipts(original,[{id:'a',totalAmount:200}]),500);
+ assert.equal(reconcileInvoiceReceipts(original,[{id:'a',totalAmount:200,status:'Pending'}]),300);
+ assert.equal(reconcileInvoiceReceipts(original,[{id:'a',totalAmount:250,status:'Received'}]),550);
+});
+
+
+test('payments reads skip inventory and costing work and writes return updated shared data',async()=>{
+ const f=fixture();f.deps.readInventory=async()=>{throw Error('Inventory must not load for payments');};f.deps.readCostingSheets=async()=>{throw Error('Costing must not load for payments');};
+ assert.equal((await f.call('order')).status,200);
+ const write=await f.call('order',{payment:{id:'fast',amount:50,status:'Received'}});
+ assert.equal(write.body.order.paymentReceived,350);
+ const edit=await f.call('order',{registerEdit:{kind:'payment',id:'fast',remarks:'Fast edit'}});
+ assert.equal(edit.body.paymentSummary.paymentReceived,350);
+});
+
+test('complete costing saves return canonical allocation without a second read',async()=>{
+ const f=fixture();const write=await f.call('costing',{rows:[{cost:100,selling:null}],totalSale:1000});
+ assert.deepEqual(write.body.costing,(await f.call('costing')).body);
+});
+
+test('Orderbook received-row protection permits remarks and equivalent date formatting only',()=>{
+ const {receivedRowsChanged}=require('../project-workspace');
+ const previous={payments:[{id:'p',status:'Received',date:'2026-12-16',amount:50,invoiceNo:'I'}],invoices:[]};
+ assert.equal(receivedRowsChanged(previous,{...previous,payments:[{...previous.payments[0],remarks:'Updated',date:'16/12/2026',method:'Cash'}]}),false);
+ assert.equal(receivedRowsChanged(previous,{payments:[],invoices:[]}),false);
+ assert.equal(receivedRowsChanged(previous,{...previous,payments:[{...previous.payments[0],status:'Pending'}]}),false);
+});
+
+test('Received status can return to Pending before further edits',async()=>{
+ const f=fixture();await f.call('order',{payment:{id:'toggle',amount:100,status:'Received'}});
+ assert.equal((await f.call('order',{registerEdit:{kind:'payment',id:'toggle',status:'Pending'}})).status,200);
+ assert.equal((await f.call('order')).body.order.paymentReceived,300);
+ assert.equal((await f.call('order',{registerEdit:{kind:'payment',id:'toggle',amount:150}})).status,200);
+ assert.equal((await f.call('order',{registerEdit:{kind:'payment',id:'toggle',status:'Received'}})).status,200);
+ assert.equal((await f.call('order')).body.order.paymentReceived,450);
+});
+
+test('received row checks allow equivalent legacy and timestamp dates without weakening amount locks',()=>{
+ const {receivedRowsChanged}=require('../project-workspace');
+ for(const date of ['1/2/2026','2026-02-01T00:00:00.000Z','2026-2-1']){
+  const previous={invoices:[{id:'invoice',invoiceDate:date,totalAmount:4000}],payments:[]};
+  const next={...previous,invoices:[{...previous.invoices[0],invoiceDate:'01/02/2026',remarks:'Updated'}]};
+  assert.equal(receivedRowsChanged(previous,next),false);
+  next.invoices[0].totalAmount=3999;assert.equal(receivedRowsChanged(previous,next),true);
+ }
+});
+
+test('Received and Pending invoice rows can be deleted without changing unrelated receipts',async()=>{
+ const f=fixture();await f.call('order',{invoice:{totalAmount:200,invoiceNo:'I'}});
+ const invoice=(await f.call('order')).body.order.invoices[0];
+ await f.call('order',{registerEdit:{kind:'invoice',id:invoice.id,status:'Received'}});
+ const deleted=await f.call('order',{registerEdit:{kind:'invoice',id:invoice.id,remove:true}});
+ assert.equal(deleted.status,200);assert.equal(deleted.body.paymentSummary.paymentReceived,300);
+ assert.equal((await f.call('order')).body.order.invoices.length,0);
+});
+
+test('AI invoice uploads mark Received, leave remarks blank and update receipts once',async()=>{
+ const f=fixture();const saved=await f.call('order',{invoice:{invoiceNo:'AI-INVOICE',totalAmount:250,status:'Received',remarks:'Do not keep AI remarks'}});
+ assert.equal(saved.status,200);assert.equal(saved.body.order.paymentReceived,550);
+ assert.equal(saved.body.order.invoices[0].remarks,'');assert.equal(saved.body.order.invoices[0].status,'Received');assert.equal(saved.body.order.invoices[0].paymentConfirmed,true);
+ assert.equal((await f.call('order')).body.order.paymentReceived,550);
 });

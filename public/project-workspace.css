@@ -378,14 +378,61 @@ body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions img {
 
 /* Compact editable payment register. */
 .pw-payments table { min-width: 780px; table-layout: fixed; }
-.pw-payments th:nth-child(1) { width: 95px; }
-.pw-payments th:nth-child(2) { width: 125px; }
+.pw-payments th:nth-child(1) { width: 145px; }
+.pw-payments th:nth-child(2) { width: 100px; }
 .pw-payments th:nth-child(3) { width: 145px; }
-.pw-payments th:nth-child(4) { width: 225px; }
+.pw-payments th:nth-child(4) { width: 115px; }
 .pw-payments td:last-child { text-align: left; }
-.pw-method-tags { display: flex; justify-content: center; gap: 4px; }
-.pw-workspace .pw-method-tags button { padding: 3px 7px; min-height: 25px; border-radius: 12px; font-size: 11px; white-space: nowrap; background: #f8fbff; color: #64748b; }
-.pw-workspace .pw-method-tags button[aria-pressed="true"] { background: #e7f0ff; color: #0755c9; border-color: #8bb5ff; }
+.pw-workspace .pw-payments td:nth-child(2) { text-align: center; }
+.pw-workspace .pw-register-status { display: inline-block; width: 100px; max-width: 100%; min-height: 29px; padding: 4px 8px; font-size: 12px; }
+.pw-workspace .pw-register-status:focus-visible { outline: 2px solid #6d9fff; outline-offset: 2px; }
 .pw-workspace .pw-register-remarks { width: 100%; min-width: 140px; font-weight: 400; }
 .pw-register-state { display: block; color: #7b8da9; font-size: 10px; }
 .pw-register-state:empty { display: none; }
+
+.pw-workspace .pw-payments td:nth-child(4) { text-align: center; }
+
+.pw-workspace .pw-payments th,
+.pw-workspace .pw-payments td,
+.pw-workspace .pw-payments input,
+.pw-workspace .pw-payments select { text-align: center; }
+
+.pw-workspace .pw-payments td:nth-child(2) { padding-left: 4px; padding-right: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pw-workspace .pw-payments td:nth-child(2) button { max-width: 100%; padding-left: 0; padding-right: 0; font-size: 12px; white-space: nowrap; }
+
+.pw-workspace .pw-payments input:not(:focus) { border-color: transparent; background: transparent; box-shadow: none; }
+.pw-workspace .pw-payments input:focus { border-color: #8bb5ff; background: #fff; box-shadow: 0 0 0 2px #e8f0ff; outline: none; }
+.pw-workspace .pw-payments input:not(:focus)::placeholder { color: transparent; }
+
+.pw-workspace .pw-payments [data-register-field] { width: 100%; min-width: 0; box-sizing: border-box; height: 30px; padding: 4px; font-size: 12px; font-weight: 400; }
+.pw-workspace .pw-payments input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.pw-workspace .pw-payments input[type="number"]::-webkit-inner-spin-button,
+.pw-workspace .pw-payments input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.pw-workspace .pw-payments input:disabled { opacity: 1; color: #173a66; -webkit-text-fill-color: #173a66; cursor: default; }
+.pw-workspace .pw-payments input[type="date"]:not(:focus)::-webkit-calendar-picker-indicator { opacity: 0; }
+
+.pw-workspace .pw-payments input[data-register-field="amount"] { text-align: center; }
+.pw-workspace .pw-payments input[data-register-field="date"] { text-align: center; padding-left: 2px; padding-right: 2px; }
+.pw-workspace .pw-payments input[type="date"]:not(:focus)::-webkit-calendar-picker-indicator { display: none; }
+
+/* Keep payment rows compact without save-message layout shifts. */
+.pw-workspace .pw-payments tbody td { padding: 3px 6px; height: 34px; vertical-align: middle; }
+.pw-workspace .pw-payments thead th { padding: 5px 6px; line-height: 1.25; font-size: 12px; }
+.pw-workspace .pw-payments input,
+.pw-workspace .pw-payments .pw-register-status { height: 26px; min-height: 26px; padding-top: 2px; padding-bottom: 2px; line-height: 20px; }
+
+.pw-workspace .pw-payments tbody td { height: 28px; line-height: 18px; }
+.pw-workspace .pw-payments [data-register-field],
+.pw-workspace .pw-payments .pw-register-remarks,
+.pw-workspace .pw-payments .pw-register-status { height: 26px; min-height: 26px; padding-top: 2px; padding-bottom: 2px; }
+
+.pw-workspace .pw-payments input.payment-date-field::-webkit-calendar-picker-indicator { display: block; opacity: 1; cursor: pointer; margin-left: 2px; padding: 0; }
+
+.pw-invoice-field { display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 0; }
+.pw-workspace .pw-invoice-field input { flex: 1; width: 0; min-width: 0; }
+.pw-workspace .pw-payments .pw-invoice-preview { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; min-width: 22px; height: 24px; min-height: 24px; padding: 3px; border: 0; background: transparent; }
+.pw-invoice-preview img { width: 14px; height: 14px; }
+
+.pw-workspace .pw-payments .pw-invoice-number { display: block; width: 100%; min-height: 26px; padding: 2px 4px; border: 0; background: transparent; color: #0755cf; font-size: 12px; font-weight: 400; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-workspace .pw-payments .pw-invoice-number:hover { text-decoration: underline; }
+.pw-workspace .pw-payments .pw-invoice-number:focus-visible { outline: 2px solid #8bb5ff; outline-offset: -2px; }

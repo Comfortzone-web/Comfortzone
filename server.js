@@ -3031,6 +3031,8 @@ function normalizeSalesItem(collection, input, store) {
   if (collection === "orderBook") {
     const invoices = Array.isArray(base.invoices) ? base.invoices.map(invoice => ({ ...invoice, id: invoice.id || id() })) : [];
     const payments = Array.isArray(base.payments) ? base.payments.map(payment => ({ ...payment, id: payment.id || id() })) : [];
+    const previousOrder=store.orderBook.find(order=>order.id===base.id);
+    if(previousOrder?.paymentTrackingVersion===2&&Array.isArray(base.invoices))base.legacyPaymentReceived=require('./project-workspace').reconcileInvoiceReceipts(previousOrder,invoices);
     const timeline = Array.isArray(base.timeline) ? base.timeline.map(item => ({ ...item, id: item.id || id() })) : [];
     const invoiceAmount = invoices.reduce((sum, invoice) => sum + (Number(String(invoice.totalAmount ?? invoice.amount ?? 0).replace(/[^\d.-]/g, "")) || 0), 0);
     const paymentReceived = base.paymentTrackingVersion === 2 ? Number(base.legacyPaymentReceived || 0) + payments.filter(p=>p.status==='Received').reduce((sum,p)=>sum+Number(p.amount||0),0) : invoices.length
@@ -4705,6 +4707,7 @@ async function handleApi(req, res) {
     }
     if (collection === "orderBook") {
       const previous = store.orderBook.find(order => order.id === item.id);
+      if(previous&&require('./project-workspace').receivedRowsChanged(previous,item))return send(res,400,{error:'Received rows are locked. Change status to Pending to edit other fields.'});
       const linkedProject = item.projectNo ? store.projects.find(project => cleanCell(project.projectNo || project.projectId).toLowerCase() === item.projectNo.toLowerCase()) : null;
       if (linkedProject && cleanCell(linkedProject.customer).toLowerCase() !== cleanCell(item.customer).toLowerCase()) return send(res, 400, { error: "Project and order must have the same customer." });
       if (linkedProject && linkedProject.orderBookNo && cleanCell(linkedProject.orderBookNo).toLowerCase() !== cleanCell(previous?.orderNo).toLowerCase()) return send(res, 409, { error: `Project No. ${item.projectNo} is already linked to another order.` });

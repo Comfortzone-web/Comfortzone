@@ -6,6 +6,23 @@ const received = order => order?.paymentTrackingVersion === 2
   ? num(order.legacyPaymentReceived) + (order.payments || []).filter(p => p.status === 'Received').reduce((s,p) => s + num(p.amount), 0)
   : num(order?.paymentReceived);
 const quotationNet = quote => Math.max(0,(quote.manualSubtotal!=null&&String(quote.manualSubtotal).trim()!==''?num(quote.manualSubtotal):(quote.items||[]).reduce((sum,item)=>sum+num(item.qty)*num(item.unitPrice),0))-num(quote.discount));
+const invoiceStatus = invoice => invoice.status || (invoice.paymentConfirmed === false ? 'Pending' : 'Received');
+const invoiceReceipts = invoices => (invoices || []).filter(i=>invoiceStatus(i)==='Received').reduce((sum,i)=>sum+num(i.totalAmount??i.amount),0);
+function reconcileInvoiceReceipts(previous,nextInvoices){
+  return num(previous.legacyPaymentReceived)+invoiceReceipts(nextInvoices)-invoiceReceipts(previous.invoices);
+}
+function receivedRowsChanged(previous,next){
+  const dateKey=value=>{const text=String(value||'').trim();let match=text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T.*)?$/);if(match)return `${match[1]}-${match[2].padStart(2,'0')}-${match[3].padStart(2,'0')}`;match=text.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);return match?`${match[3]}-${match[2].padStart(2,'0')}-${match[1].padStart(2,'0')}`:text;};
+  for(const kind of ['payments','invoices'])for(const row of previous?.[kind]||[]){
+    if((kind==='invoices'?invoiceStatus(row):row.status)!=='Received')continue;
+    const updated=(next?.[kind]||[]).find(r=>r.id===row.id);if(!updated)continue;
+    if((kind==='invoices'?invoiceStatus(updated):updated.status)==='Pending')continue;
+    if(num(kind==='invoices'?row.totalAmount??row.amount:row.amount)!==num(kind==='invoices'?updated.totalAmount??updated.amount:updated.amount))return true;
+    if(dateKey(kind==='invoices'?row.invoiceDate||row.date:row.date)!==dateKey(kind==='invoices'?updated.invoiceDate||updated.date:updated.date))return true;
+    for(const field of ['invoiceNo','fileData','fileName','method'])if(String(row[field]||(field==='method'?'Cash':''))!==String(updated[field]||(field==='method'?'Cash':'')))return true;
+  }
+  return false;
+}
 function createProjectWorkspace(d) {
   let queue = Promise.resolve();
   async function referenceOptions(project,visible,user,store){
@@ -34,16 +51,19 @@ function createProjectWorkspace(d) {
     if (!project || !visible.projects.some(p => p.id === project.id) || !['admin','staff'].includes(key(user.role))) return d.send(res,404,{error:'Project not found'});
     const part = match[2] || 'overview', w = project.workspace || {}, editable = key(user.role) === 'admin' || d.salesProjectAssignedTo(project,user);
     const order = visible.orderBook.find(o => o.id === w.orderId || project.orderBookNo && key(o.orderNo) === key(project.orderBookNo) || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer));
+    if(req.method==='GET'&&part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:{quotations,selections},editable});}
     const quote = visible.quotations.find(q=>q.id===w.quotationId) || visible.quotations.filter(q => q.salesProjectId === project.id).sort((a,b) => String(b.updatedAt || b.date).localeCompare(String(a.updatedAt || a.date)))[0];
     const costing = ['costing','overview','links'].includes(part) ? await d.readCostingSheets() : null;
     const sheets = costing ? costing.sheets.filter(s => key(user.role) === 'admin' || d.staffOwns(s,user)) : [];
     const sheet = w.costingSheetId ? sheets.find(s=>s.id===w.costingSheetId) : sheets.find(s=>s.id===quote?.sourceCostingSheetId);
     const costingRestricted = !!(w.costingSheetId || quote?.sourceCostingSheetId) && !sheet;
     if(part==='costing'&&costingRestricted)return d.send(res,403,{error:'You do not have access to the linked costing sheet'});
+    const firstByModel=items=>{const map=new Map();for(const item of items||[])if(!map.has(key(item.model)))map.set(key(item.model),item);return map;};
+    const savedByModel=firstByModel(sheet?.rows),draftByModel=firstByModel(w.costingDraft?.rows),priceByModel=firstByModel(costing?.priceItems);
     const rows = (project.boq || []).map((b,index) => {
-      const model = b.model || b.modelNo || '', saved = sheet?.rows.find(r => key(r.model) === key(model));
-      const draft = w.costingDraft?.rows?.find(r => key(r.model) === key(model));
-      const price = costing?.priceItems.find(p => key(p.model) === key(model));
+      const model = b.model || b.modelNo || '', saved = savedByModel.get(key(model));
+      const draft = draftByModel.get(key(model));
+      const price = priceByModel.get(key(model));
       const q = quote?.items?.find(i => key(i.model || i.modelNo) === key(model) || key(i.description) === key(model) || key(i.description).startsWith(key(model)+' -'));
       return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost: draft ? (draft.cost==null?null:num(draft.cost)) : saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : price ? num(price.finalPrice ?? price.costPrice) : null,
         selling: draft ? (draft.selling==null?null:num(draft.selling)) : saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
@@ -58,7 +78,7 @@ function createProjectWorkspace(d) {
     const totalOverride=quote&&zeroTotal?quoteTotal:hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
     const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
-    const stockByModel=inventory&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
+    const stockByModel=inventory&&['boq','overview'].includes(part)&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
     const deliveries = notes.flatMap(n => (n.lines || []).map(l => ({date:n.date,dnNo:n.dnNo,id:n.id,model:l.modelNo,qty:num(l.qtyGoingOut)})));
     for (const u of project.directDeliveryUploads || []) for (const l of u.lines || []) deliveries.push({date:u.date || u.uploadedAt,dnNo:u.deliveryNoteNo || u.originalName,model:l.modelNo,qty:num(l.quantity ?? l.qty),direct:true,id:u.id});
@@ -94,7 +114,7 @@ function createProjectWorkspace(d) {
       return d.send(res,200,{project:safeProject,order:order?{orderNo:order.orderNo,date:order.date,supplier:order.supplier,orderValue:order.orderValue,paymentReceived:received(order)}:null,totalCost:costingRestricted?null:totalCost,totalSale:costingRestricted?null:totalSale,margin:costingRestricted||totalCost==null||totalSale==null?null:margin(totalSale,totalCost),boq,documentCount:docs.length,editable});
     }
     if(!editable)return d.send(res,403,{error:'Access denied'});
-    let body;
+    let body,mutationResult={};
     if(part==='upload') {
       const parts=d.parseMultipart(await d.collect(req),req.headers['content-type']||''),file=parts.find(p=>p.filename);
       if(!file||file.body.length>15*1024*1024)return d.send(res,400,{error:'Choose a file under 15 MB'});
@@ -131,6 +151,9 @@ function createProjectWorkspace(d) {
           result.rows.forEach((r,i)=>{r.sellingPrice=next[i].selling??0;});
           costing.sheets=costing.sheets.filter(s=>s.id!==result.id);costing.sheets.push(result);await d.writeCostingSheets(costing);w.costingSheetId=result.id;
           delete w.costingDraft;
+          const totalCost=next.reduce((sum,row)=>sum+row.qty*row.cost,0),rowSale=next.reduce((sum,row)=>sum+row.qty*row.selling,0);
+          const totalOverride=quote&&(hasTotal?total===0:rowSale===0)?quoteTotal:hasTotal?total:null,totalSale=totalOverride??rowSale;
+          mutationResult.costing={rows:next,totalCost,totalSale,totalOverride,margin:margin(totalSale,totalCost),sheetId:result.id,editable};
         }
       } else if(part==='order') {
         if(!order)return d.send(res,400,{error:'Link an Order Book record first'});
@@ -140,14 +163,32 @@ function createProjectWorkspace(d) {
           if(!['payment','invoice'].includes(edit.kind))return d.send(res,400,{error:'Invalid register row'});
           const row=(edit.kind==='payment'?target.payments:target.invoices)?.find(row=>row.id===edit.id);
           if(!row)return d.send(res,404,{error:'Payment register row not found'});
+          if(edit.status!==undefined&&!['Received','Pending'].includes(edit.status))return d.send(res,400,{error:'Choose Received or Pending'});
+          const previous=structuredClone(target);
+          if((edit.kind==='invoice'?invoiceStatus(row):row.status)==='Received'&&edit.remove!==true&&Object.keys(edit).some(field=>!['id','kind','remarks','status'].includes(field)))return d.send(res,400,{error:'Received rows are locked. Change status to Pending to edit other fields.'});
           if(edit.method!==undefined&&!['Cash','Cheque','Bank Transfer'].includes(edit.method))return d.send(res,400,{error:'Choose Cash, Cheque or Bank Transfer'});
           if(edit.method!==undefined)row.method=edit.method;
+          if(edit.amount!==undefined){if(!Number.isFinite(Number(edit.amount))||Number(edit.amount)<=0)return d.send(res,400,{error:'Enter a valid payment amount'});if(edit.kind==='invoice'){row.totalAmount=Number(edit.amount);row.amount=Number(edit.amount);}else row.amount=Number(edit.amount);}
+          if(edit.date!==undefined)row[edit.kind==='invoice'?'invoiceDate':'date']=String(edit.date);
+          if(edit.invoiceNo!==undefined)row.invoiceNo=String(edit.invoiceNo).slice(0,200);
+          if(edit.status!==undefined)row.status=edit.status;
+          if(edit.remove===true)target[edit.kind==='payment'?'payments':'invoices']=target[edit.kind==='payment'?'payments':'invoices'].filter(r=>r.id!==edit.id);
           if(edit.remarks!==undefined)row.remarks=String(edit.remarks).slice(0,2000);
-          row.updatedBy=user.name;project.workspace=w;await d.writeSalesCrm(store);return d.send(res,200,{ok:true});
+          if(edit.status!==undefined||edit.remove===true||edit.amount!==undefined){
+            if(target.paymentTrackingVersion!==2){target.legacyPaymentReceived=num(target.paymentReceived)-(target.payments||[]).filter(p=>p.status==='Received').reduce((sum,p)=>sum+num(p.amount),0);target.paymentTrackingVersion=2;}
+            if(edit.kind==='invoice')target.legacyPaymentReceived=reconcileInvoiceReceipts({...previous,legacyPaymentReceived:target.legacyPaymentReceived},target.invoices);
+            target.paymentReceived=received(target);
+          }
+          row.updatedBy=user.name;project.workspace=w;await d.writeSalesCrm(store);return d.send(res,200,{ok:true,paymentSummary:{id:target.id,paymentReceived:received(target),legacyPaymentReceived:target.legacyPaymentReceived,paymentTrackingVersion:target.paymentTrackingVersion}});
         }
         if(target.paymentTrackingVersion!==2){target.legacyPaymentReceived=num(target.paymentReceived);target.paymentTrackingVersion=2;}
-        if(body.payment) {const p=body.payment; if(!Number.isFinite(Number(p.amount))||Number(p.amount)<=0||!['Received','Pending'].includes(p.status))return d.send(res,400,{error:'Enter a valid payment and status'});const entry={id:p.id||crypto.randomUUID(),date:String(p.date||''),amount:Number(p.amount),status:p.status,method:String(p.method||'Cash'),remarks:String(p.remarks||''),invoiceNo:String(p.invoiceNo||''),updatedBy:user.name};target.payments=[...(target.payments||[]).filter(x=>x.id!==entry.id),entry];}
-        if(body.invoice)target.invoices=[...(target.invoices||[]),{...body.invoice,id:crypto.randomUUID(),method:'Cash',paymentConfirmed:false}];
+        if(body.payment) {const p=body.payment;const candidate={...target,payments:[...(target.payments||[]).filter(row=>row.id!==p.id),p]};if(receivedRowsChanged(target,candidate))return d.send(res,400,{error:'Received rows are locked. Change status to Pending to edit other fields.'}); if(!Number.isFinite(Number(p.amount))||Number(p.amount)<=0||!['Received','Pending'].includes(p.status))return d.send(res,400,{error:'Enter a valid payment and status'});const entry={id:p.id||crypto.randomUUID(),date:String(p.date||''),amount:Number(p.amount),status:p.status,method:String(p.method||'Cash'),remarks:String(p.remarks||''),invoiceNo:String(p.invoiceNo||''),updatedBy:user.name};target.payments=[...(target.payments||[]).filter(x=>x.id!==entry.id),entry];}
+        if(body.invoice){
+          const status=body.invoice.status||'Pending';if(!['Received','Pending'].includes(status))return d.send(res,400,{error:'Choose Received or Pending'});
+          const invoice={...body.invoice,id:crypto.randomUUID(),method:'Cash',status,remarks:'',paymentConfirmed:status==='Received'};
+          target.invoices=[...(target.invoices||[]),invoice];
+          if(status==='Received')target.legacyPaymentReceived=num(target.legacyPaymentReceived)+num(invoice.totalAmount??invoice.amount);
+        }
         if(body.quotationNo!==undefined||body.selectionNo!==undefined){
           const choices=await referenceOptions(project,visible,user,store);
           if(body.quotationNo!==undefined){
@@ -183,8 +224,8 @@ function createProjectWorkspace(d) {
         else {w.documentOverrides={...w.documentOverrides,[file.id]:{name:String(body.name||file.name).slice(0,200),category:String(body.category||file.category).slice(0,80)}};}
       } else return d.send(res,400,{error:'Unknown workspace action'});
     }
-    project.workspace=w;await d.writeSalesCrm(store);return d.send(res,200,{ok:true});
+    project.workspace=w;await d.writeSalesCrm(store);return d.send(res,200,{ok:true,...mutationResult,...(part==='order'?{order:store.orderBook.find(o=>o.id===order.id)}:{})});
   }
   return {route(req,res,url,user){if(req.method==='GET')return run(req,res,url,user);const operation=queue.then(()=>run(req,res,url,user));queue=operation.catch(()=>{});return operation;}};
 }
-module.exports={createProjectWorkspace,margin,received};
+module.exports={createProjectWorkspace,margin,received,invoiceStatus,reconcileInvoiceReceipts,receivedRowsChanged};

@@ -10524,3 +10524,89 @@ body.login-active .mobile-app-bar { display: none; }
 .return-notes-card .return-list-scroll{width:100%;overflow-x:auto}.return-list-table{min-width:760px}.return-list-table .return-col-rdn{width:11%}.return-list-table .return-col-original{width:13%}.return-list-table .return-col-customer{width:47%}.return-list-table .return-col-qty{width:9%}.return-list-table .return-col-status{width:12%}.return-list-table .return-col-action{width:8%}.return-list-table th,.return-list-table td{padding:6px 9px;line-height:1.2}.return-list-table td:nth-child(4),.return-list-table td:nth-child(5),.return-list-table td:nth-child(6){text-align:center}.return-list-table td:nth-child(1) strong,.return-list-table td:nth-child(3) strong{font-weight:600}.return-list-table .delivery-list-secondary{display:block;margin-top:2px;line-height:1.2}.return-list-table .mini-button{min-height:30px;padding:5px 9px;font-size:11px}.return-list-table td:nth-child(3){overflow-wrap:anywhere}.return-delivery-modal .delivery-add-row{margin-top:8px}.return-delivery-modal .delivery-add-row .return-add-row{margin:0}
 .return-notes-card{position:relative}.return-notes-card .return-list-scroll:has(.row-menu-list:not(.hidden)){overflow:visible}.return-list-table .return-col-rdn{width:10%}.return-list-table .return-col-original{width:13%}.return-list-table .return-col-customer{width:50%}.return-list-table .return-col-qty{width:9%}.return-list-table .return-col-status{width:13%}.return-list-table .return-col-action{width:5%}.return-list-table td:last-child{overflow:visible}.return-list-table td:last-child .row-menu-list{top:calc(100% + 4px);right:0;min-width:112px;text-align:left}.return-list-table .order-book-action-button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:3px;border-radius:6px}.return-list-table .order-book-action-button img{width:16px;height:16px}
 .return-delivery-modal .return-number-label{white-space:nowrap;color:#526580;font-weight:500}.return-delivery-modal .return-number-label strong{color:#102a5e;font-weight:700}
+
+/* Unified payment rows: fixed field widths and a quiet hover delete control. */
+.order-book-payments-section .order-book-payment-table { min-width: 660px; }
+.order-book-payments-section .order-book-payment-table th:nth-child(1) { width: 140px; }
+.order-book-payments-section .order-book-payment-table th:nth-child(2) { width: 100px; }
+.order-book-payments-section .order-book-payment-table th:nth-child(3) { width: 155px; }
+.order-book-payments-section .order-book-payment-table th:nth-child(4) { width: 110px; }
+.order-book-payments-section .order-book-payment-table th { white-space: nowrap; font-size: 12px; padding: 8px; }
+.order-book-payments-section .order-book-payment-table input,
+.order-book-payments-section .order-book-payment-table select { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; height: 34px; padding: 6px 8px; font-size: 12px; font-weight: 400; }
+.order-book-payments-section .order-book-payment-table td:nth-child(2),
+.order-book-payments-section .order-book-payment-table td:nth-child(2) input,
+.order-book-payments-section .order-book-payment-table td:nth-child(4) { text-align: center; }
+.order-book-payments-section .order-book-file-pill { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.payment-status-select { appearance: none; -webkit-appearance: none; background-image: none; text-align: center; text-align-last: center; border: 1px solid transparent; border-radius: 7px; cursor: pointer; font-weight: 500; }
+.payment-status-select.is-received { background-color: #e5f6eb; color: #15803d; border-color: #c4e9d0; }
+.payment-status-select.is-pending { background-color: #ffeded; color: #c62828; border-color: #f6cccc; }
+.payment-status-select option { background: white; color: #16375d; }
+.payment-remarks-cell, .pw-payment-remarks { position: relative; padding-right: 30px !important; }
+.payment-row-remove, .pw-workspace .payment-row-remove { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 22px; min-width: 22px; height: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #dc2626; font-size: 19px; line-height: 1; opacity: 0; pointer-events: none; cursor: pointer; }
+tr:hover .payment-row-remove, tr:focus-within .payment-row-remove { opacity: 1; pointer-events: auto; }
+.payment-row-remove:focus-visible { opacity: 1; pointer-events: auto; outline: 2px solid #ef9a9a; }
+@media (hover: none) { .payment-row-remove, .pw-workspace .payment-row-remove { opacity: 1; pointer-events: auto; } }
+
+.order-book-payments-section .order-book-payment-table th,
+.order-book-payments-section .order-book-payment-table td,
+.order-book-payments-section .order-book-payment-table input,
+.order-book-payments-section .order-book-payment-table select { text-align: center; }
+.order-book-payments-section input[type="date"]::-webkit-datetime-edit { text-align: center; }
+
+.order-book-payments-section .order-book-payment-table th:nth-child(2) { white-space: normal; line-height: 1.35; }
+.order-book-payments-section .order-book-payment-table td:nth-child(2) input { padding-left: 4px; padding-right: 4px; }
+.order-book-payments-section .order-book-payment-table td:nth-child(2) input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.order-book-payments-section .order-book-payment-table td:nth-child(2) input::-webkit-inner-spin-button,
+.order-book-payments-section .order-book-payment-table td:nth-child(2) input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* Payment cells read as text until the field is focused for editing. */
+.order-book-payments-section .order-book-payment-table input:not(:focus) { border-color: transparent; background: transparent; box-shadow: none; }
+.order-book-payments-section .order-book-payment-table input:focus { border-color: #8bb5ff; background: #fff; box-shadow: 0 0 0 2px #e8f0ff; outline: none; }
+.order-book-payments-section .order-book-payment-table input[type="date"]:not(:focus)::-webkit-calendar-picker-indicator { opacity: 0; }
+
+.order-book-payments-section .order-book-payment-table input:disabled { opacity: 1; color: #173a66; -webkit-text-fill-color: #173a66; cursor: default; }
+.payment-status-select:disabled { opacity: 1; cursor: default; }
+
+.order-book-payments-section .order-book-payment-table td { padding: 3px 6px; height: 34px; vertical-align: middle; }
+.order-book-payments-section .order-book-payment-table th { padding: 5px 6px; line-height: 1.25; }
+.order-book-payments-section .order-book-payment-table input,
+.order-book-payments-section .order-book-payment-table select { height: 26px; min-height: 26px; padding-top: 2px; padding-bottom: 2px; }
+
+.order-book-payments-section .order-book-payment-table td { height: 28px; line-height: 18px; }
+
+/* Payment dates use the same native segmented input as Created Date. */
+.order-book-payments-section .order-book-payment-table input.payment-date-field,
+.pw-workspace .pw-payments input.payment-date-field { min-width: 0; width: 100%; padding-left: 4px; padding-right: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+.order-book-payments-section .order-book-payment-table input.payment-date-field::-webkit-calendar-picker-indicator,
+.pw-workspace .pw-payments input.payment-date-field::-webkit-calendar-picker-indicator { display: block; opacity: 1; cursor: pointer; margin-left: 2px; padding: 0; }
+
+/* Explicit calendar hit target, retaining the native segmented date input. */
+.payment-date-picker { position: relative; width: 100%; min-width: 0; }
+.order-book-payments-section .payment-date-picker input.payment-date-field,
+.pw-workspace .pw-payments .payment-date-picker input.payment-date-field { padding-left: 3px; padding-right: 26px; }
+.order-book-payments-section .payment-date-picker input.payment-date-field::-webkit-calendar-picker-indicator,
+.pw-workspace .pw-payments .payment-date-picker input.payment-date-field::-webkit-calendar-picker-indicator { display: none; }
+.order-book-payments-section .payment-date-picker button,
+.pw-workspace .pw-payments .payment-date-picker button { display: inline-flex; align-items: center; justify-content: center; position: absolute; right: 1px; top: 50%; transform: translateY(-50%); width: 24px; min-width: 24px; height: 26px; min-height: 26px; margin: 0; padding: 4px; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.order-book-payments-section .payment-date-picker button[hidden],
+.pw-workspace .pw-payments .payment-date-picker button[hidden] { display: none; }
+.payment-date-picker button img { width: 15px; height: 15px; pointer-events: none; }
+.payment-date-picker button:hover { background: #e8f0ff; }
+.payment-date-picker button:focus-visible { outline: 2px solid #8bb5ff; outline-offset: -2px; }
+.order-book-payments-section .payment-date-picker:has(button[hidden]) input.payment-date-field,
+.pw-workspace .pw-payments .payment-date-picker:has(button[hidden]) input.payment-date-field { padding-right: 3px; }
+
+/* Compact register heading, with its note directly beneath the title. */
+.order-book-payments-section .order-book-section-head { align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.order-book-payment-heading { min-width: 0; display: grid; gap: 4px; }
+.order-book-payments-section .order-book-payment-heading h3 { margin: 0; line-height: 1.4; }
+.order-book-payment-heading .order-book-scan-status { display: block; margin: 0; font-size: 12px; line-height: 1.4; }
+.order-book-payments-section .order-book-payment-actions { flex-shrink: 0; gap: 6px; }
+.order-book-payments-section .order-book-payment-actions .sales-secondary { min-height: 34px; height: 34px; padding: 6px 10px; font-size: 13px; line-height: 20px; white-space: nowrap; border-radius: 6px; }
+.order-book-payments-section .order-book-payment-table-wrap { margin-top: 0; }
+@media (max-width: 600px) { .order-book-payments-section .order-book-section-head { flex-wrap: wrap; } }
+
+.payment-reading-spinner { display: inline-block; flex: none; width: 14px; height: 14px; margin-left: 7px; vertical-align: -2px; border: 2px solid #d7e4fb; border-top-color: #2364df; border-radius: 50%; animation: payment-reading .75s linear infinite; }
+.payment-reading-spinner[hidden] { display: none; }
+@keyframes payment-reading { to { transform: rotate(360deg); } }
