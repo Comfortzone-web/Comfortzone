@@ -131,11 +131,22 @@ test('an existing linked quotation preserves the existing selling total and late
 });
 
 
-test('quotation fills an empty selling total but preserves zero and unfinished manual totals',async()=>{
+test('quotation fills empty or zero selling totals and preserves non-zero manual totals',async()=>{
  for(const value of [null,0,777]){
   const f=fixture();f.store().quotations.push({id:'q',no:'Q-NET',customer:'Customer',manualSubtotal:1000,discount:100});
   await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:null,selling:null}],totalSale:value});
   await f.call('order',{quotationNo:'Q-NET',quotationId:'q'});
-  const result=(await f.call('costing')).body;assert.equal(result.totalSale,value==null?900:value);assert.equal(result.totalOverride,value==null?900:value);
+  const result=(await f.call('costing')).body;assert.equal(result.totalSale,value==null||value===0?900:value);assert.equal(result.totalOverride,value==null||value===0?900:value);
+ }
+});
+
+
+test('linked quotations fill zero explicit totals and zero row totals without overwriting non-zero amounts',async()=>{
+ for(const total of [0,null]){
+  const f=fixture();await f.call('costing',{rows:[{cost:100,selling:0}],totalSale:total});
+  f.store().quotations.push({id:'q',no:'Q-NET',customer:'Customer',manualSubtotal:1000,discount:100});f.store().projects[0].workspace.quotationId='q';
+  assert.equal((await f.call('costing')).body.totalSale,900);
+  await f.call('order',{quotationNo:'Q-NET',quotationId:'q'});
+  assert.equal(f.store().projects[0].workspace.sellingTotal,900);
  }
 });

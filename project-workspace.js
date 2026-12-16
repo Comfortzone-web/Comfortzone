@@ -54,7 +54,8 @@ function createProjectWorkspace(d) {
     const savedTotal=w.costingDraft?w.costingDraft.totalSale:w.sellingTotal;
     const hasSavedTotal=savedTotal!=null&&savedTotal!=='';
     const hasSavedRowTotal=!!(sheet||w.costingDraft)&&rows.length>0&&rows.every(r=>r.selling!=null);
-    const totalOverride=hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
+    const zeroTotal=hasSavedTotal?num(savedTotal)===0:hasSavedRowTotal&&rows.reduce((sum,r)=>sum+r.qty*r.selling,0)===0;
+    const totalOverride=quote&&zeroTotal?quoteTotal:hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
     const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
@@ -149,7 +150,7 @@ function createProjectWorkspace(d) {
                 const prices=(project.boq||[]).map(b=>({qty:num(b.qty??b.quantity),row:savedRows.find(r=>key(r.model)===key(b.model||b.modelNo))}));
                 if(prices.length&&prices.every(p=>p.row?.selling!=null||p.row?.sellingPrice!=null))existingTotal=prices.reduce((sum,p)=>sum+p.qty*num(p.row.selling??p.row.sellingPrice),0);
               }
-              if(existingTotal==null||existingTotal===''){w.sellingTotal=quotationNet(visible.quotations.find(q=>q.id===selected.id));if(w.costingDraft)w.costingDraft.totalSale=w.sellingTotal;}
+              if(existingTotal==null||existingTotal===''||num(existingTotal)===0){w.sellingTotal=quotationNet(visible.quotations.find(q=>q.id===selected.id));if(w.costingDraft)w.costingDraft.totalSale=w.sellingTotal;}
               w.quotationSellingSourceId=selected.id;
             }
             target.quotationNo=selected?.no||no;

@@ -76,7 +76,7 @@ assert.equal(await page.getByRole('option',{name:'SEL-OTHER-CUSTOMER',exact:fals
 await page.getByRole('option',{name:'SEL-TEST',exact:false}).click();
 await page.getByLabel('Supplier',{exact:true}).fill('Daikin Middle East FZE');
 await referencesSaved();
-const quotationCosting=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-project/costing').then(r=>r.json()));assert.equal(quotationCosting.totalSale,priorSellingTotal??1400);
+const quotationCosting=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-project/costing').then(r=>r.json()));assert.equal(quotationCosting.totalSale,priorSellingTotal||1400);
 const otherReferences=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-other/order').then(r=>r.json()));assert.equal(otherReferences.references.quotations.some(q=>q.no==='Q-TEST'),false);assert.equal(otherReferences.references.selections.some(p=>p.no==='SEL-TEST'),false);
 let linked=await page.evaluate(()=>fetch('/api/project-workspace/synthetic-project/order').then(r=>r.json()));assert.equal(linked.order.supplier,'Daikin Middle East FZE');assert.equal(linked.order.quotationNo,'Q-TEST');assert.equal(linked.order.selectionNo,'SEL-TEST');assert.equal(linked.order.selectionWorkflowId,'selection-test');
 await page.waitForSelector('.pw-order-fields input[name=supplier]');
