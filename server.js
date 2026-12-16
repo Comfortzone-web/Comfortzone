@@ -3931,7 +3931,7 @@ const chequeManagementApi = createChequeManagement({
   readSettings, writeSettings, saveUpload: savePrivateChequeUpload, readUpload: readPrivateChequeUpload, deleteUpload: deletePrivateChequeUpload, send, readJson, collect, parseMultipart, callOpenAIJson
 });
 
-const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer,listProjects});
+const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer,listProjects,computeInventory});
 async function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if(url.pathname==='/api/administration/cron')return administrationApi.cron(req,res);

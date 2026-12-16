@@ -58,13 +58,14 @@ function createProjectWorkspace(d) {
     const totalOverride=quote&&zeroTotal?quoteTotal:hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
     const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
+    const stockByModel=inventory&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
     const deliveries = notes.flatMap(n => (n.lines || []).map(l => ({date:n.date,dnNo:n.dnNo,id:n.id,model:l.modelNo,qty:num(l.qtyGoingOut)})));
     for (const u of project.directDeliveryUploads || []) for (const l of u.lines || []) deliveries.push({date:u.date || u.uploadedAt,dnNo:u.deliveryNoteNo || u.originalName,model:l.modelNo,qty:num(l.quantity ?? l.qty),direct:true,id:u.id});
     const boq = (project.boq || []).map(b => {
       const model = b.model || b.modelNo, outbound = deliveries.filter(l => key(l.model) === key(model)).reduce((s,l) => s+l.qty,0);
       const returned = (inventory?.returnDeliveryNotes || []).filter(r => r.status === 'Confirmed' && notes.some(n=>n.id===r.deliveryNoteId)).flatMap(r=>r.lines||[]).filter(l=>key(l.modelNo)===key(model)).reduce((s,l)=>s+num(l.qty),0);
-      return {model,qty:num(b.qty ?? b.quantity),delivered:Math.max(0,Math.max(num(b.deliveredQty),outbound)-returned)};
+      return {model,stock:Math.max(0,num(stockByModel[String(model||'').toUpperCase().replace(/[\s_\-]/g,'')]?.qty)),qty:num(b.qty ?? b.quantity),delivered:Math.max(0,Math.max(num(b.deliveredQty),outbound)-returned)};
     });
     const documents = [...(w.documents || [])];
     for (const n of notes) documents.push({id:'dn:'+n.id,name:n.dnNo+'.pdf',category:'Delivery Note',date:n.date,url:'/api/project-workspace/'+project.id+'/delivery/'+n.id,linked:true});

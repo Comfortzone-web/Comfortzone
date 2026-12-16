@@ -166,6 +166,17 @@
 .pw-right { display: flex; align-items: center; gap: 5px; margin-left: auto; }
 .pw-soft { background: #f8fbff; }
 .pw-workspace tr.pw-boq-pending td { background: #fff1de; }
+.pw-workspace .pw-boq-card table { min-width: 560px; table-layout: fixed; }
+.pw-boq-card th:first-child { width: 42px; }
+.pw-boq-card th:nth-child(3) { width: 72px; }
+.pw-boq-card th:nth-child(4), .pw-boq-card th:nth-child(5) { width: 100px; }
+.pw-boq-card th:last-child { width: 80px; }
+.pw-boq-card td:nth-child(2) { overflow-wrap: anywhere; }
+.pw-workspace .pw-boq-card tbody td { background: #fff; }
+.pw-workspace .pw-boq-card tbody tr:nth-child(even) td { background: #f8fbff; }
+.pw-workspace .pw-boq-card tbody tr.pw-boq-pending td { background: #fff1de; }
+.pw-workspace .pw-boq-card tbody tr.pw-boq-pending:nth-child(even) td { background: #fff5e9; }
+.pw-workspace .pw-boq-card tfoot td:not([colspan]) { text-align: center; }
 
 /* Shared compact financial cards and fields. */
 .pw-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }

@@ -150,3 +150,11 @@ test('linked quotations fill zero explicit totals and zero row totals without ov
   assert.equal(f.store().projects[0].workspace.sellingTotal,900);
  }
 });
+
+
+test('BOQ stock uses current inventory quantities with standard model matching',async()=>{
+ const f=fixture();let calls=0;f.deps.computeInventory=inventory=>{calls++;assert.ok(inventory.deliveryNotes);return {stockByModel:{MODEL:{qty:7,reservedQty:2,freeStock:5}}};};
+ assert.equal((await f.call('boq')).body.rows[0].stock,7);assert.equal(calls,1);
+ f.store().projects[0].boq[0].model='M-O_D EL';assert.equal((await f.call('boq')).body.rows[0].stock,7);
+ f.deps.computeInventory=()=>({stockByModel:{}});assert.equal((await f.call('boq')).body.rows[0].stock,0);
+});
