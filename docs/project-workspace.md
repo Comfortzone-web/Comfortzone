@@ -12,7 +12,7 @@ BOQ model and quantity come from the project. New costs use the Price List; save
 
 ## Order Book references
 
-The first row shows Order No., Order Date and Order Status. The second row contains editable Quotation No., Selection No. and Supplier fields. Quotation and selection inputs support both typed references and scrollable customer-specific choices from records the login can access. Save References stores all three fields, including cleared values, and records selected quotation/workflow links. Existing saved project cost prices take priority when choosing a quotation. Order Book linking is managed through the existing Edit Project form.
+The first row shows Order No., Order Date and Order Status. The second row contains editable Quotation No., Selection No. and Supplier fields. Quotation and selection inputs support both typed references and scrollable customer-specific choices from records the login can access. Selecting a quotation or selection saves immediately; typed reference and supplier changes autosave after a short pause or when leaving the field. Cleared values are saved too. A compact Saving/Saved indicator replaces the manual button, with Retry on failure. Queued edits retain their original project and do not overwrite newer changes. Existing saved project cost prices take priority when choosing a quotation. Order Book linking is managed through the existing Edit Project form.
 
 ## Payments
 
