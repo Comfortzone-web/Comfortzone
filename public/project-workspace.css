@@ -165,6 +165,7 @@
 .pw-card h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 0 9px; font-size: 13px; line-height: 1.35; }
 .pw-right { display: flex; align-items: center; gap: 5px; margin-left: auto; }
 .pw-soft { background: #f8fbff; }
+.pw-workspace tr.pw-boq-pending td { background: #fff1de; }
 
 /* Shared compact financial cards and fields. */
 .pw-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
