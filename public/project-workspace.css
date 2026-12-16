@@ -292,40 +292,41 @@
 .pw-view-active img { filter: brightness(0) invert(1); }
 [data-sales-project-mode] img { width: 18px; height: 18px; }
 
-/* Use the same compact page toolbar in Projects List and Overview views. */
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar {
+/* Shared compact toolbar for Sales Desk pages, including Projects in both views. */
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell {
   height: 76px;
   gap: 16px;
   padding: 12px 22px;
 }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar > div:first-child { flex: 1; min-width: 0; }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar h1 { gap: 10px; font-size: 22px; }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar h1 strong { font-size: 22px; }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar h1 span,
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar h1 b { font-size: 16px; }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar p {
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell > div:first-child { flex: 1; min-width: 0; }
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell h1 { gap: 10px; font-size: 22px; }
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell h1 strong { font-size: 22px; }
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell h1 span,
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell h1 b { font-size: 16px; }
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell p {
   overflow: hidden;
   margin-top: 5px;
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions { gap: 8px; }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions .quotation-search {
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions { gap: 8px; }
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions .quotation-search {
   width: 250px;
   min-width: 200px;
   height: 34px;
   border-radius: 5px;
 }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions input { font-size: 12px; }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions button {
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions input { font-size: 12px; }
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions > button,
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions > .row-menu > button {
   min-height: 34px;
   padding: 0 12px;
   border-radius: 5px;
   font-size: 12px;
   white-space: nowrap;
 }
-body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions img { width: 15px; height: 15px; }
+body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions img { width: 15px; height: 15px; }
 
 @media (max-width: 1100px) {
   .pw-workspace { grid-template-columns: 220px minmax(0, 1fr); }
@@ -334,9 +335,9 @@ body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions img { 
   .pw-kpi > span { padding: 6px; }
 }
 @media (max-width: 900px) {
-  body:has(#salesDeskView:not(.hidden) .sales-screen-projects) .topbar { height: auto; gap: 9px; padding: 10px 16px; }
-  body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions { flex-wrap: wrap; }
-  body:has(#salesDeskView:not(.hidden) .sales-screen-projects) #viewActions .quotation-search { flex: 1 1 100%; width: 100%; min-width: 0; }
+  body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell { height: auto; gap: 9px; padding: 10px 16px; }
+  body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions { flex-wrap: wrap; }
+  body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions .quotation-search { flex: 1 1 100%; width: 100%; min-width: 0; }
 }
 @media (max-width: 760px) {
   .pw-doc-toolbar .pw-doc-filters { width: 100%; }
