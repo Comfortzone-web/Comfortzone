@@ -5,7 +5,7 @@
   const icon=n=>`<img src="/assets/maintenance-icons/${n}.svg" alt="">`;
   const btn=(label,action,extra='')=>`<button type="button" data-pw="${action}" ${extra}>${label}</button>`;
   const cats=['Quotation','Selection Sheet','BOQ','Costing Sheet','Purchase Order','Delivery Note','Invoice','Drawings','Other Documents'];
-  const tabs=[['boq','BOQ','list'],['costing','Costing','clipboard-list'],['order','Order Book','file-text'],['documents','Documents','file-text']];
+  const tabs=[['boq','BOQ','list'],['costing','Costing','clipboard-list'],['order','Payments','file-text'],['documents','Documents','file-text']];
   const cacheKey=part=>`${S.id}:${part}`;
   const request=(part,options)=>api(`/api/project-workspace/${encodeURIComponent(S.id)}/${part}`,options);
   const paint=()=>{if(salesProjectMode==='overview'){const top=document.querySelector('.pw-projects')?.scrollTop||0;renderSalesDesk();const list=document.querySelector('.pw-projects');if(list)list.scrollTop=top;}};
