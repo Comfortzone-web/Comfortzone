@@ -1,5 +1,13 @@
 const crypto = require('crypto');
 const key = value => String(value || '').trim().toLowerCase();
+function priceListItemForModel(model, pricesByModel) {
+  const exact = pricesByModel.get(key(model));
+  if (exact) return exact;
+  // FWW project models include configuration suffixes; price lists use the size and family.
+  const normalized = String(model || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const family = /^FWW\d+(?:VF|VA|TF|TA)/.exec(normalized)?.[0];
+  return family ? pricesByModel.get(key(family)) : null;
+}
 const num = value => Number(String(value ?? '').replace(/[^\d.-]/g, '')) || 0;
 const margin = (sale, cost) => sale > 0 ? (sale - cost) / sale * 100 : null;
 const received = order => order?.paymentTrackingVersion === 2
@@ -80,9 +88,13 @@ function createProjectWorkspace(d) {
     const rows = (project.boq || []).map((b,index) => {
       const model = b.model || b.modelNo || '', saved = savedByModel.get(key(model));
       const draft = draftByModel.get(key(model));
-      const price = priceByModel.get(key(model));
+      const price = priceListItemForModel(model, priceByModel);
       const q = quote?.items?.find(i => key(i.model || i.modelNo) === key(model) || key(i.description) === key(model) || key(i.description).startsWith(key(model)+' -'));
-      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost: draft ? (draft.cost==null?null:num(draft.cost)) : saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : price ? num(price.finalPrice ?? price.costPrice) : null,
+      const priceCost = price ? num(price.finalPrice ?? price.costPrice) : null;
+      const cost = draft?.cost != null ? num(draft.cost)
+        : draft && (draft.costCleared || saved) ? null
+        : saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : priceCost;
+      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost,
         selling: draft ? (draft.selling==null?null:num(draft.selling)) : saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
     });
     const totalCost = rows.some(r => r.cost == null) ? null : rows.reduce((s,r) => s+r.qty*r.cost,0);
@@ -173,7 +185,9 @@ function createProjectWorkspace(d) {
         const incomplete=next.some(r=>r.cost==null)||!hasTotal&&next.some(r=>r.selling==null);
         if(body.autosave===true&&incomplete){
           // Preserve unfinished entries without inventing zero prices in the canonical sheet.
-          w.costingDraft={rows:next.map(({model,cost,selling})=>({model,cost,selling})),totalSale:total};
+          w.costingDraft={rows:next.map(({model,cost,selling},index)=>({model,cost,selling,
+            ...(cost==null && (draftByModel.get(key(model))?.costCleared || rows[index].cost!=null) ? {costCleared:true} : {})
+          })),totalSale:total};
         }else{
           if(next.some(r=>r.cost==null))return d.send(res,400,{error:'Enter every cost price'});
           if(hasTotal){const basis=next.reduce((sum,r)=>sum+r.qty*r.cost,0)||next.reduce((sum,r)=>sum+r.qty,0);for(const r of next)r.selling=basis?total*(next.some(x=>x.cost>0)?r.cost:1)/basis:0;w.sellingTotal=total;}else delete w.sellingTotal;

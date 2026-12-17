@@ -8,6 +8,30 @@ test('BOQ history is project scoped and denied users cannot read or mutate',asyn
 test('removing a linked document hides only its link, preserving the source',async()=>{const f=fixture();await f.call('documents',{id:'dn:dn',remove:true});assert.equal((await f.call('documents')).body.documents.length,0);assert.equal((await f.call('boq')).body.deliveries.length,1);});
 test('missing prices and gross margin are explicit',async()=>{assert.equal(margin(0,100),null);assert.equal(margin(200,100),50);assert.equal(margin(100,120),-20);const f=fixture();f.costing().priceItems=[];assert.equal((await f.call('costing')).body.totalCost,null);assert.equal((await f.call('costing',{rows:[{cost:null,selling:100}]})).status,400);});
 
+test('FWW configuration suffixes use the matching size and family price', async () => {
+ const f=fixture();
+ f.store().projects[0].boq=[
+  {model:'FWW1000VFNLEH-A0AE',qty:2},
+  {model:'FWW1000VANL',qty:1},
+  {model:'FWW2000TF-R',qty:1},
+  {model:'FWW1800TA-L',qty:1}
+ ];
+ f.costing().priceItems=[
+  {model:'FWW1000VF',finalPrice:1602},
+  {model:'FWW1000VA',finalPrice:1700},
+  {model:'FWW2000TF',finalPrice:2200},
+  {model:'FWW1800TA',finalPrice:1800}
+ ];
+ const rows=(await f.call('costing')).body.rows;
+ assert.deepEqual(rows.map(row=>row.cost),[1602,1700,2200,1800]);
+ assert.equal(rows[0].model,'FWW1000VFNLEH-A0AE');
+ f.store().projects[0].workspace.costingDraft={rows:[{model:'FWW1000VFNLEH-A0AE',cost:null,selling:null}],totalSale:50000};
+ assert.equal((await f.call('costing')).body.rows[0].cost,1602);
+ delete f.store().projects[0].workspace.costingDraft;
+ f.costing().priceItems.unshift({model:'FWW1000VFNLEH-A0AE',finalPrice:1900});
+ assert.equal((await f.call('costing')).body.rows[0].cost,1900);
+});
+
 
 test('restricted costing remains private even when its project is visible',async()=>{
  const f=fixture();f.store().projects[0].workspace.costingSheetId='private';f.costing().sheets=[{id:'private',customer:'Customer',rows:[{model:'MODEL',increasedFinalPrice:999,sellingPrice:2000}]}];f.deps.staffOwns=()=>false;

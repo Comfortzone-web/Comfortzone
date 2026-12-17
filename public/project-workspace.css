@@ -283,6 +283,10 @@
 .pw-empty button { margin-top: 10px; }
 .pw-skeleton { height: 68px; margin-bottom: 10px; border-radius: 6px; background: linear-gradient(90deg, #f0f4fa, #e6edf8, #f0f4fa); background-size: 200% 100%; animation: pw-load 1.5s infinite; }
 .pw-skeleton.tall { height: 175px; }
+.pw-preview-progress { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: #536b8e; font-size: 11px; }
+.pw-preview-spinner { width: 12px; height: 12px; flex: none; border: 2px solid #d4e2f6; border-top-color: #1677ff; border-radius: 50%; animation: pw-preview-spin .8s linear infinite; }
+.pw-preview-card { opacity: .88; }
+@keyframes pw-preview-spin { to { transform: rotate(360deg); } }
 @keyframes pw-load { to { background-position: -200% 0; } }
 
 /* Workspace-owned dialogs and preview only. */
