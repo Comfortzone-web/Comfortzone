@@ -15,3 +15,11 @@ test('OC selector excludes fully allocated POs and locks fully delivered models'
  assert.equal(c.delivered({orderQty:10,received:10}),true);
  assert.equal(c.delivered({orderQty:10,received:4}),false);
 });
+test('manual OC reference copies only completed values into empty cells of the same column',()=>{
+ const c={};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('  function fillEmptyOcReferences('),source.indexOf('  const ocModelKey='))+';this.fill=fillEmptyOcReferences',c);
+ const field=(value,column)=>({value,dataset:{},disabled:false,matches:selector=>selector.includes(column)});
+ const first=field('328034349','data-oc-sd'),empty=field('','data-oc-sd'),custom=field('OTHER','data-oc-sd'),sor=field('5S1','data-oc-sor');
+ const dialog={querySelectorAll:selector=>selector==='[data-oc-sd]'?[first,empty,custom]:[sor]};c.fill(dialog,first);assert.equal(empty.value,'328034349');assert.equal(custom.value,'OTHER');assert.equal(sor.value,'5S1');
+ empty.value='CUSTOM';c.fill(dialog,empty);assert.equal(first.value,'328034349');assert.equal(custom.value,'OTHER');
+ first.value='';c.fill(dialog,first);assert.equal(empty.value,'CUSTOM');
+});
