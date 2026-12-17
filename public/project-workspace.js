@@ -22,20 +22,57 @@
     const drafts=(current?.payments||[]).filter(row=>row.isDraft&&!(incoming.payments||[]).some(saved=>saved.id===row.id));
     return drafts.length?{...incoming,payments:[...(incoming.payments||[]),...drafts]}:incoming;
   }
-  function load(part,refresh=false){
-    const id=S.id,k=cacheKey(part),userId=currentUser?.id,version=loadVersions.get(id)||0;
+  const staleSections=new Set(),bundleLoads=new Map(),bundleTimes=new Map(),rowWrites=new Map();
+  const sectionNames=['boq','costing','order','documents'];
+  function cacheSection(id,part,data){const k=id+':'+part;S.cache.set(k,data);staleSections.delete(k);S.errors.delete(k);}
+  function markStale(id,parts){for(const part of parts)staleSections.add(id+':'+part);}
+  function applySection(id,part,data){
+    const k=id+':'+part,save=part==='costing'?costingSaves.get(id):part==='order'?referenceSaves.get(id):null;
+    if(part==='order'&&rowWrites.get(currentUser?.id+':'+id)?.size){staleSections.add(k);return;}
+    if(part==='order'&&data.order)data.order=retainPaymentDrafts(S.cache.get(k)?.order,data.order);
+    cacheSection(id,part,save?.dirty?save.view:data);
+  }
+  function sectionError(id,part,message){
+    const k=id+':'+part;staleSections.delete(k);S.errors.set(k,message);
+    if(/access|not found|sign in|unauthoriz|forbidden/i.test(message))S.cache.delete(k);
+  }
+  function editingWorkspace(){return !!document.activeElement?.closest('.pw-content input,.pw-content select');}
+  function loadBundle(id){
+    if(bundleLoads.has(id))return bundleLoads.get(id);
+    bundleTimes.set(id,Date.now());
+    const userId=currentUser?.id,version=loadVersions.get(id)||0;
+    const operation=api(`/api/project-workspace/${encodeURIComponent(id)}/bundle`).then(data=>{
+      if(currentUser?.id!==userId||(loadVersions.get(id)||0)!==version)return;
+      for(const part of sectionNames){if(data.sections?.[part])applySection(id,part,data.sections[part]);else sectionError(id,part,data.errors?.[part]||'This section could not load.');}
+      bundleTimes.set(id,Date.now());
+    }).catch(error=>{if(currentUser?.id===userId&&(loadVersions.get(id)||0)===version)for(const part of sectionNames)sectionError(id,part,error.message);}).finally(()=>{
+      if(bundleLoads.get(id)===operation)bundleLoads.delete(id);
+      if(S.id===id&&currentUser?.id===userId&&(!editingWorkspace()||sectionNames.some(part=>/access|not found|sign in|unauthoriz|forbidden/i.test(S.errors.get(id+':'+part)||''))))paint();
+    });
+    bundleLoads.set(id,operation);return operation;
+  }
+  function load(part,refresh=false,id=S.id){
+    const k=id+':'+part,userId=currentUser?.id,version=loadVersions.get(id)||0;
+    if(bundleLoads.has(id)||part==='order'&&rowWrites.get(userId+':'+id)?.size)return;
+    if(!S.cache.has(k)&&!S.errors.has(k))return loadBundle(id);
     if(!refresh&&S.cache.has(k)||S.loading.has(k))return;
     S.loading.add(k);
-    request(part).then(data=>{
-      if(currentUser?.id!==userId||(loadVersions.get(id)||0)!==version)return;
-      const save=part==='costing'?costingSaves.get(id):part==='order'?referenceSaves.get(id):null;
-      if(part==='order'&&data.order)data.order=retainPaymentDrafts(S.cache.get(k)?.order,data.order);
-      S.cache.set(k,save?.dirty?save.view:data);S.errors.delete(k);
-    }).catch(e=>{if(currentUser?.id===userId&&(loadVersions.get(id)||0)===version)S.errors.set(k,e.message);}).finally(()=>{S.loading.delete(k);if(S.id===id&&S.tab===part&&currentUser?.id===userId)paint();});
+    api(`/api/project-workspace/${encodeURIComponent(id)}/${part}`).then(data=>{if(currentUser?.id===userId&&(loadVersions.get(id)||0)===version)applySection(id,part,data);})
+      .catch(error=>{if(currentUser?.id===userId&&(loadVersions.get(id)||0)===version)sectionError(id,part,error.message);})
+      .finally(()=>{S.loading.delete(k);if(S.id===id&&S.tab===part&&currentUser?.id===userId&&!editingWorkspace())paint();});
   }
-  function invalidate(){loadVersions.set(S.id,(loadVersions.get(S.id)||0)+1);for(const k of S.cache.keys())if(k.startsWith(S.id+':'))S.cache.delete(k);for(const k of S.errors.keys())if(k.startsWith(S.id+':'))S.errors.delete(k);}
+  function invalidate(parts=sectionNames){
+    loadVersions.set(S.id,(loadVersions.get(S.id)||0)+1);markStale(S.id,parts);
+    for(const part of parts)S.errors.delete(S.id+':'+part);
+  }
+  function mergeOrderMetadata(shared,order){
+    const merged={...shared,...order};
+    if(order.invoices)merged.invoices=order.invoices.map(invoice=>({...shared?.invoices?.find(existing=>existing.id===invoice.id),...invoice}));
+    if(order.po)merged.po={...shared?.po,...order.po};
+    return merged;
+  }
   function syncLinkedOrder(order){
-    const shared=(salesData().orderBook||[]).find(o=>o.id===order.id);if(shared)Object.assign(shared,order);
+    const shared=(salesData().orderBook||[]).find(o=>o.id===order.id);if(shared)Object.assign(shared,mergeOrderMetadata(shared,order));
     for(const project of salesData().projects||[])if(projectOrders(project).some(o=>o.id===order.id)){
       project.linkedOrderPayment={orderNo:order.orderNo||shared?.orderNo,orderValue:order.orderValue??shared?.orderValue,paymentReceived:order.paymentReceived};
       fingerprintCache.delete(project);S.fingerprints.set(project.id,projectFingerprint(project));
@@ -97,18 +134,19 @@
   function paymentRow(item,kind,editable){
     const received=(item.status||(item.paymentConfirmed===false?'Pending':'Received'))==='Received',locked=!editable||received;
     const input=(field,value,type='text')=>`<input data-register-field="${field}" aria-label="Payment ${field}" type="${field==='date'&&locked?'text':type}" value="${E(field==='date'&&locked?String(value||'').split('-').reverse().join('/'):value??'')}" ${type==='number'?'min="0.01" step="0.01"':''} ${locked?'disabled':''}>`;
-    return `<tr data-register-kind="${kind}" data-register-id="${E(item.id)}"><td>${paymentDateInput(nativeDateValue(kind==='invoice'?item.invoiceDate:item.date),'data-register-field="date" aria-label="Payment date"',locked)}</td><td>${input('amount',kind==='invoice'?item.totalAmount??item.amount:item.amount,'number')}</td><td><div class="pw-invoice-field">${kind==='invoice'&&item.fileData?btn(E(item.invoiceNo||item.fileName||'Invoice'),'invoice-open',`class="pw-invoice-number" data-id="${E(item.id)}" title="View invoice"`):input('invoiceNo',item.invoiceNo)}</div></td>${registerFields(item,editable)}</tr>`;
+    return `<tr data-register-kind="${kind}" data-register-id="${E(item.id)}"><td>${paymentDateInput(nativeDateValue(kind==='invoice'?item.invoiceDate:item.date),'data-register-field="date" aria-label="Payment date"',locked)}</td><td>${input('amount',kind==='invoice'?item.totalAmount??item.amount:item.amount,'number')}</td><td><div class="pw-invoice-field">${kind==='invoice'&&(item.fileData||item.hasAttachment)?btn(E(item.invoiceNo||item.fileName||'Invoice'),'invoice-open',`class="pw-invoice-number" data-id="${E(item.id)}" title="View invoice"`):input('invoiceNo',item.invoiceNo)}</div></td>${registerFields(item,editable)}</tr>`;
   }
   async function saveRegisterRow(row,patch){
-    const projectId=S.id,kind=row.dataset.registerKind,id=row.dataset.registerId;
+    const projectId=S.id,kind=row.dataset.registerKind,id=row.dataset.registerId,userId=currentUser?.id;
     const dateField=row.querySelector('[data-payment-date-text]');if(dateField&&paymentDateIso(dateField.value)===null){dateField.setCustomValidity('Enter a valid date as DD/MM/YYYY.');dateField.reportValidity();return;}
     const cached=S.cache.get(projectId+':order'),entry=(kind==='payment'?cached?.order?.payments:cached?.order?.invoices)?.find(item=>item.id===id);
     if(entry?.isDraft){for(const field of row.querySelectorAll('[data-register-field]'))entry[field.dataset.registerField]=field.dataset.registerField==='date'?paymentDateIso(field.value):field.value;entry.status=row.querySelector('.pw-register-status').value;entry.remarks=row.querySelector('.pw-register-remarks').value;Object.assign(entry,patch);if(!(Number(entry.amount)>0)){row.querySelector('.pw-register-state').dataset.state='invalid';row.querySelector('.pw-register-state').textContent='Enter amount to save';return;}}
     const revision=Number(row.dataset.saveRevision||0)+1;row.dataset.saveRevision=revision;
     const status=row.querySelector('.pw-register-state');status.dataset.state='saving';status.textContent='';
+    const writeKey=userId+':'+projectId,token={};if(!rowWrites.has(writeKey))rowWrites.set(writeKey,new Set());rowWrites.get(writeKey).add(token);
     try{
       const result=await api(`/api/project-workspace/${encodeURIComponent(projectId)}/order`,{method:'POST',body:JSON.stringify(entry?.isDraft?{payment:{...entry,amount:Number(entry.amount)}}:{registerEdit:{kind,id,...patch}})});
-      if(Number(row.dataset.saveRevision)!==revision)return;
+      if(currentUser?.id!==userId||Number(row.dataset.saveRevision)!==revision)return;
       loadVersions.set(projectId,(loadVersions.get(projectId)||0)+1);
       const view=S.cache.get(projectId+':order'),record=(kind==='payment'?view?.order?.payments:view?.order?.invoices)?.find(record=>record.id===id);
       if(record){Object.assign(record,patch);if(kind==='invoice'){if(patch.date!==undefined)record.invoiceDate=patch.date;if(patch.amount!==undefined)record.totalAmount=Number(patch.amount);}if(record.isDraft)delete record.isDraft;}
@@ -119,7 +157,7 @@
       if(Number(row.dataset.saveRevision)===revision){status.dataset.state='saved';status.textContent='';}
       if(view?.order&&(result.paymentSummary||result.order)){Object.assign(view.order,result.paymentSummary||retainPaymentDrafts(view.order,result.order));if(ref?.view?.order)Object.assign(ref.view.order,result.paymentSummary||result.order);syncLinkedOrder(view.order);if(S.id===projectId)updatePaymentSummary(view.order);}
 
-    }catch(error){status.dataset.state='error';status.textContent='Not saved — change the field to retry';toast(error.message);}
+    }catch(error){if(currentUser?.id===userId){status.dataset.state='error';status.textContent='Not saved — change the field to retry';toast(error.message);}}finally{const writes=rowWrites.get(writeKey);writes?.delete(token);if(!writes?.size)rowWrites.delete(writeKey);}
   }
   document.addEventListener('change',e=>{if(e.target.matches('[data-register-field]'))void saveRegisterRow(e.target.closest('[data-register-id]'),{[e.target.dataset.registerField]:e.target.dataset.registerField==='date'?paymentDateIso(e.target.value):e.target.value});if(e.target.matches('.pw-register-status')){e.target.classList.toggle('is-received',e.target.value==='Received');e.target.classList.toggle('is-pending',e.target.value==='Pending');void saveRegisterRow(e.target.closest('[data-register-id]'),{status:e.target.value});}if(e.target.matches('.pw-register-remarks'))void saveRegisterRow(e.target.closest('[data-register-id]'),{remarks:e.target.value});});
   function order(d){
@@ -140,8 +178,8 @@
     </section><section class="pw-card pw-payments"><h3>Payment Register${invoiceUploads.has(S.id)?'<span class="payment-reading-spinner" role="status" aria-label="Reading invoice"></span>':''}<span class="pw-right">${btn('+ Add Payment','payment')}${btn('Upload Invoice','invoice',invoiceUploads.has(S.id)||!d.editable?'disabled':'')}</span></h3>${o.paymentTrackingVersion!==2&&Number(o.paymentReceived)>0?`<p class="pw-muted">Previously recorded receipts: ${money(o.paymentReceived)}</p>`:o.legacyPaymentReceived?`<p class="pw-muted">Preserved historical receipts: ${money(o.legacyPaymentReceived)}</p>`:''}${table(['Date','Payment (AED)','Invoice No.','Status','Remarks'],(o.payments||[]).map(p=>paymentRow(p,'payment',d.editable)).join('')+(o.invoices||[]).map(i=>paymentRow(i,'invoice',d.editable)).join(''))}</section>`;
   }
   function documents(d){const rows=d.documents.filter(f=>(!S.category||f.category===S.category)&&String(f.name).toLowerCase().includes(S.docSearch.toLowerCase()));return `<section class="pw-card"><div class="pw-doc-toolbar"><h3>${icon('file-text')}Project Documents</h3><div class="pw-doc-filters"><input aria-label="Search Documents" placeholder="Search Documents…" data-pw-search-doc value="${E(S.docSearch)}"><select aria-label="Document category" data-pw-category><option value="">All Categories</option>${cats.map(c=>`<option ${S.category===c?'selected':''}>${c}</option>`).join('')}</select>${btn('Upload Files','upload')}</div></div>${table(['','File Name','Category','Uploaded On','Size','Uploaded By','Actions'],rows.map(f=>`<tr><td><input type="checkbox" aria-label="Select ${E(f.name)}" data-pw-doc-select="${E(f.id)}"></td><td>${icon(/\.(png|jpe?g)$/i.test(f.name)?'image':'file-text')}<span class="pw-file-type">${E(String(f.name).split('.').length>1?String(f.name).split('.').pop().toUpperCase():'FILE')}</span>${btn(E(f.name),'doc-open',`data-id="${E(f.id)}"`)}</td><td><span class="pw-category">${E(f.category)}</span></td><td>${E(formatInventoryDate(f.date)||'—')}</td><td>${f.size?(f.size/1024).toFixed(0)+' KB':'—'}</td><td>${E(f.uploadedBy||'—')}</td><td><details><summary aria-label="Document actions">•••</summary><div>${[['Preview / Open','doc-open'],['Download','doc-download'],['Rename','doc-edit'],['Change Category','doc-edit'],['Remove Project Link','doc-remove']].map(([a,b])=>btn(a,b,`data-id="${E(f.id)}"`)).join('')}</div></details></td></tr>`).join(''))}${btn('Download Selected','docs-download')}</section>`;}
-  function render(){if(S.user!==currentUser?.id){for(const save of [...costingSaves.values(),...referenceSaves.values()])clearTimeout(save.timer);costingSaves.clear();referenceSaves.clear();S.cache.clear();S.id='';S.user=currentUser?.id;}let projects=(salesData().projects||[]).filter(p=>(S.filter==='all'||S.filter==='completed'&&salesProjectStatus(p)==='Completed'||S.filter==='ongoing'&&salesProjectStatus(p)!=='Completed')&&[p.name,p.customer,salesProjectNo(p),p.location].join(' ').toLowerCase().includes((S.search||salesSearchQuery).toLowerCase()));if(!projects.some(p=>p.id===S.id)){S.id=projects[0]?.id||'';S.tab='boq';}const p=projects.find(p=>p.id===S.id);if(p){const fingerprint=projectFingerprint(p);if(S.fingerprints.get(p.id)!==fingerprint){invalidate();S.fingerprints.set(p.id,fingerprint);}}const pages=Math.max(1,Math.ceil(projects.length/10));S.page=Math.min(S.page,pages);const k=cacheKey(S.tab),data=S.cache.get(k);if(p&&!data&&!S.errors.has(k))load(S.tab);const contents=data?({boq,costing,order,documents}[S.tab])(data):S.errors.has(k)?`<div class="pw-empty">${E(S.errors.get(k))}${btn('Retry','retry')}</div>`:'<div class="pw-skeleton"></div><div class="pw-skeleton tall"></div>';
-    return `<div class="pw-workspace"><aside class="pw-sidebar"><div class="pw-filter-tabs">${[['all','All Projects'],['ongoing','Ongoing'],['completed','Completed']].map(([id,label])=>btn(`${label} <b>${(salesData().projects||[]).filter(p=>id==='all'||(salesProjectStatus(p)==='Completed')===(id==='completed')).length}</b>`,'filter',`data-filter="${id}" class="${id===S.filter?'active':''}"`)).join('')}</div><div class="pw-search"><input data-pw-search placeholder="Search project…" value="${E(S.search)}" aria-label="Search project">${btn(icon('filter'),'filters','title="Filter projects"')}</div><div class="pw-projects">${projects.slice((S.page-1)*10,S.page*10).map(p=>btn(`<strong>${E(p.name||salesProjectNo(p))}</strong><small>${E(p.customer)}</small><div><b>#${E(salesProjectNo(p))}</b>${salesProjectStatusHtml(p)}</div>`,'project',`data-id="${E(p.id)}" class="pw-project ${S.id===p.id?'selected':''}"`)).join('')||'<div class="pw-empty">No projects found.</div>'}</div><footer>${btn('‹','page',`data-page="${S.page-1}" ${S.page===1?'disabled':''}`)}<span>${S.page} / ${pages}</span>${btn('›','page',`data-page="${S.page+1}" ${S.page===pages?'disabled':''}`)}</footer></aside><main class="pw-detail">${p?`<header class="pw-project-head"><div><small>${icon('file-text')}Project #${E(salesProjectNo(p))}</small><h2>${E(p.name)}</h2><p>${E(p.customer)}</p></div><div><small>Sales Person</small><strong>${E(salesProjectPeople(p)||'—')}</strong>${salesProjectStatusHtml(p)}</div></header><nav class="pw-tabs">${tabs.map(([id,name,i])=>btn(`${icon(i)}${name}`,'tab',`data-tab="${id}" class="${S.tab===id?'active':''}"`)).join('')}</nav><div class="pw-content" aria-busy="${!data}">${contents}</div>`:'<div class="pw-empty">Select a project to view its workspace.</div>'}</main></div>`;
+  function render(){if(S.user!==currentUser?.id){for(const save of [...costingSaves.values(),...referenceSaves.values()])clearTimeout(save.timer);costingSaves.clear();referenceSaves.clear();S.cache.clear();staleSections.clear();bundleTimes.clear();S.id='';S.user=currentUser?.id;}let projects=(salesData().projects||[]).filter(p=>(S.filter==='all'||S.filter==='completed'&&salesProjectStatus(p)==='Completed'||S.filter==='ongoing'&&salesProjectStatus(p)!=='Completed')&&[p.name,p.customer,salesProjectNo(p),p.location].join(' ').toLowerCase().includes((S.search||salesSearchQuery).toLowerCase()));if(!projects.some(p=>p.id===S.id)){S.id=projects[0]?.id||'';S.tab='boq';}const p=projects.find(p=>p.id===S.id);if(p){const fingerprint=projectFingerprint(p);if(S.fingerprints.get(p.id)!==fingerprint){invalidate();S.fingerprints.set(p.id,fingerprint);loadBundle(p.id);}}if(p&&bundleTimes.has(p.id)&&Date.now()-bundleTimes.get(p.id)>30000&&!editingWorkspace())loadBundle(p.id);const pages=Math.max(1,Math.ceil(projects.length/10));S.page=Math.min(S.page,pages);const k=cacheKey(S.tab),data=S.cache.get(k);if(p&&!S.errors.has(k)){if(!data)loadBundle(p.id);else if(staleSections.has(k)){if(sectionNames.every(part=>staleSections.has(p.id+':'+part)))loadBundle(p.id);else load(S.tab,true);}}const contents=data?({boq,costing,order,documents}[S.tab])(data):S.errors.has(k)?`<div class="pw-empty">${E(S.errors.get(k))}${btn('Retry','retry')}</div>`:'<div class="pw-skeleton"></div><div class="pw-skeleton tall"></div>';
+    return `<div class="pw-workspace"><aside class="pw-sidebar"><div class="pw-filter-tabs">${[['all','All Projects'],['ongoing','Ongoing'],['completed','Completed']].map(([id,label])=>btn(`${label} <b>${(salesData().projects||[]).filter(p=>id==='all'||(salesProjectStatus(p)==='Completed')===(id==='completed')).length}</b>`,'filter',`data-filter="${id}" class="${id===S.filter?'active':''}"`)).join('')}</div><div class="pw-search"><input data-pw-search placeholder="Search project…" value="${E(S.search)}" aria-label="Search project">${btn(icon('filter'),'filters','title="Filter projects"')}</div><div class="pw-projects">${projects.slice((S.page-1)*10,S.page*10).map(p=>btn(`<strong>${E(p.name||salesProjectNo(p))}</strong><small>${E(p.customer)}</small><div><b>#${E(salesProjectNo(p))}</b>${salesProjectStatusHtml(p)}</div>`,'project',`data-id="${E(p.id)}" class="pw-project ${S.id===p.id?'selected':''}"`)).join('')||'<div class="pw-empty">No projects found.</div>'}</div><footer>${btn('‹','page',`data-page="${S.page-1}" ${S.page===1?'disabled':''}`)}<span>${S.page} / ${pages}</span>${btn('›','page',`data-page="${S.page+1}" ${S.page===pages?'disabled':''}`)}</footer></aside><main class="pw-detail">${p?`<header class="pw-project-head"><div><small>${icon('file-text')}Project #${E(salesProjectNo(p))}</small><h2>${E(p.name)}</h2><p>${E(p.customer)}</p></div><div><small>Sales Person</small><strong>${E(salesProjectPeople(p)||'—')}</strong>${salesProjectStatusHtml(p)}</div></header><nav class="pw-tabs">${tabs.map(([id,name,i])=>btn(`${icon(i)}${name}`,'tab',`data-tab="${id}" class="${S.tab===id?'active':''}"`)).join('')}</nav><div class="pw-content" aria-busy="${!data}">${data&&S.errors.has(k)?`<div class="pw-refresh-error" role="status">Could not refresh. Showing saved data. ${btn('Retry','retry')}</div>`:''}${contents}</div>`:'<div class="pw-empty">Select a project to view its workspace.</div>'}</main></div>`;
   }
   function dialog(title,html,save){document.querySelector('[data-pw-modal]')?.remove();const shell=document.createElement('div');shell.className='pw-backdrop';shell.dataset.pwModal='';shell.innerHTML=`<form class="pw-dialog"><h2>${title}</h2><div class="pw-form">${html}</div><p role="alert" class="pw-red"></p><footer><button type="button" data-cancel>Cancel</button><button type="submit" class="primary-button">Save</button></footer></form>`;document.body.appendChild(shell);shell.querySelector('[data-cancel]').onclick=()=>shell.remove();shell.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=shell.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;try{await save(new FormData(e.target));shell.remove();}catch(err){shell.querySelector('[role=alert]').textContent=err.message;}finally{button.disabled=false;}};}
   function chooseInvoices(projectId){
@@ -166,8 +204,8 @@
   }
   async function mutate(part,body){
     const id=S.id,result=await request(part,{method:'POST',body:JSON.stringify(body)});
-    if(part==='order'&&result.order){loadVersions.set(id,(loadVersions.get(id)||0)+1);const view=S.cache.get(id+':order');if(view)view.order=retainPaymentDrafts(view.order,result.order);S.cache.delete(id+':documents');syncLinkedOrder(result.order);if(S.id===id)paint();}
-    else{if(S.id===id){invalidate();paint();}loadSalesCrm({force:true}).then(paint).catch(()=>{});}
+    if(part==='order'&&result.order){loadVersions.set(id,(loadVersions.get(id)||0)+1);const view=S.cache.get(id+':order');if(view)view.order=retainPaymentDrafts(view.order,result.order);markStale(id,['documents']);syncLinkedOrder(result.order);if(S.id===id)paint();}
+    else{if(S.id===id){invalidate(part==='documents'?['documents']:sectionNames);if(part==='documents')load('documents',true);paint();}if(part!=='documents')loadSalesCrm({force:true}).then(paint).catch(()=>{});}
   }
   async function openDoc(f,download=false){
     if(!f)return;
@@ -183,7 +221,7 @@
     if(['project','tab','filter','page'].includes(a)){void flushCosting(S.id);void flushReferences(S.id);}
     if(a==='retry-cost'){await flushCosting(S.id);return;}
     if(a==='retry-references'){await flushReferences(S.id);return;}
-    if(a==='project'){S.id=id;S.tab='boq';return paint();}if(a==='tab'){S.tab=b.dataset.tab;if(S.cache.has(cacheKey(S.tab)))load(S.tab,true);return paint();}if(a==='filter'){S.filter=b.dataset.filter;S.page=1;return paint();}if(a==='page'){S.page=Number(b.dataset.page);return paint();}if(a==='retry'){S.errors.delete(cacheKey(S.tab));return paint();}if(a==='filters'){return dialog('Filter Projects',field('Search name, customer or location','query',S.search),async f=>{S.search=f.get('query');S.page=1;paint();});}
+    if(a==='project'){S.id=id;S.tab='boq';if(Date.now()-(bundleTimes.get(id)||0)>30000)markStale(id,sectionNames);return paint();}if(a==='tab'){S.tab=b.dataset.tab;return paint();}if(a==='filter'){S.filter=b.dataset.filter;S.page=1;return paint();}if(a==='page'){S.page=Number(b.dataset.page);return paint();}if(a==='retry'){S.errors.delete(cacheKey(S.tab));if(S.cache.has(cacheKey(S.tab)))load(S.tab,true);else loadBundle(S.id);return paint();}if(a==='filters'){return dialog('Filter Projects',field('Search name, customer or location','query',S.search),async f=>{S.search=f.get('query');S.page=1;paint();});}
     if(a==='edit-boq'){return openSalesProjectDrawer(S.id);}if(a==='export'){return downloadBlob(new Blob(['Model,BOQ,Delivered,Pending,Stock\n'+d.rows.map(r=>`"${String(r.model).replace(/"/g,'""')}",${r.qty},${r.delivered},${Math.max(0,r.qty-r.delivered)},${r.stock??0}`).join('\n')],{type:'text/csv'}),'BOQ.csv');}
     if(a==='reference-toggle'){const wrapper=b.closest('[data-pw-reference]');if(wrapper.querySelector('[role=listbox]').hidden)openReference(wrapper,true);else closeReferences();return;}
     if(a==='reference-option'){
@@ -202,8 +240,8 @@
       document.querySelector(`[data-register-id="${draft.id}"] [data-register-field="amount"]`)?.focus();return;
     }
     if(a==='invoice'){if(d.editable&&!invoiceUploads.has(S.id))chooseInvoices(S.id);return;}
-    if(a==='upload'){return dialog('Upload Files','<label>File<input type="file" name="file" required></label><label>Category<select name="category">'+cats.map(c=>`<option>${c}</option>`).join('')+'</select></label>',async f=>{await request('upload',{method:'POST',body:f});invalidate();paint();});}
-    if(a==='invoice-open'){const f=(d.order.invoices||[]).find(f=>f.id===id);if(f)await openDoc({data:f.fileData,name:f.fileName});return;}
+    if(a==='upload'){return dialog('Upload Files','<label>File<input type="file" name="file" required></label><label>Category<select name="category">'+cats.map(c=>`<option>${c}</option>`).join('')+'</select></label>',async f=>{await request('upload',{method:'POST',body:f});invalidate(['documents']);load('documents',true);paint();});}
+    if(a==='invoice-open'){const f=(d.order.invoices||[]).find(f=>f.id===id);if(f)await openDoc({data:f.fileData,url:f.attachmentUrl,name:f.fileName||f.invoiceNo});return;}
     if(a==='download-dn'){const blob=await request('delivery/'+id);return downloadBlob(blob,'Delivery Note.pdf');}
     if(a==='docs-download'){for(const checkbox of document.querySelectorAll('[data-pw-doc-select]:checked')){const f=d.documents.find(f=>f.id===checkbox.dataset.pwDocSelect);if(f)await openDoc(f,true);}return;}
     const f=d?.documents?.find(f=>f.id===id);if(a==='doc-open'||a==='doc-download')return await openDoc(f,a==='doc-download');if(a==='doc-edit')return dialog('Document Details',field('File Name','name',f.name)+`<label>Category<select name="category">${cats.map(c=>`<option ${c===f.category?'selected':''}>${c}</option>`).join('')}</select></label>`,async data=>mutate('documents',{id,...Object.fromEntries(data)}));if(a==='doc-remove')return dialog('Remove Project Link','<p>The original file remains available in its source module.</p>',async()=>mutate('documents',{id,remove:true}));
@@ -244,6 +282,7 @@
     const view=S.cache.get(cacheKey('order')),fields=document.querySelector('.pw-order-fields');if(!view?.editable||!fields)return;
     const quotation=fields.querySelector('[name=quotationNo]'),selection=fields.querySelector('[name=selectionNo]'),supplier=fields.querySelector('[name=supplier]');
     const id=S.id,save=referenceSaves.get(id)||{revision:0,inFlight:false,userId:currentUser.id};clearTimeout(save.timer);
+    save.affectsQuote=save.affectsQuote||String(view.order.quotationNo||'')!==quotation.value;
     save.payload={quotationNo:quotation.value,quotationId:quotation.dataset.recordId||'',selectionNo:selection.value,selectionId:selection.dataset.recordId||'',supplier:supplier.value};
     Object.assign(view.order,{quotationNo:quotation.value,selectionNo:selection.value,selectionWorkflowId:selection.dataset.recordId||'',supplier:supplier.value});
     save.view=structuredClone(view);save.revision++;save.dirty=true;save.status='saving';save.error='';referenceSaves.set(id,save);showReferenceStatus(id);
@@ -258,8 +297,8 @@
       if(save.userId!==currentUser?.id||referenceSaves.get(id)!==save)return;
       if(save.revision===revision){
         loadVersions.set(id,(loadVersions.get(id)||0)+1);save.dirty=false;save.status='saved';
-        for(const k of S.cache.keys())if(k.endsWith(':order')&&k!==id+':order'||k.startsWith(id+':')&&k!==id+':order')S.cache.delete(k);
-        try{const latest=result.order?{...save.view,order:retainPaymentDrafts(S.cache.get(id+':order')?.order,result.order)}:await api(`/api/project-workspace/${encodeURIComponent(id)}/order`);if(save.revision===revision&&save.userId===currentUser?.id&&referenceSaves.get(id)===save){save.view=structuredClone(latest);S.cache.set(id+':order',latest);syncLinkedOrder(latest.order);}}catch{/* The reference write already succeeded. */}
+        for(const k of S.cache.keys())if(k.endsWith(':order')&&k!==id+':order')staleSections.add(k);if(save.affectsQuote){markStale(id,['costing','documents']);load('costing',true,id);load('documents',true,id);save.affectsQuote=false;}
+        try{const latest=result.order?{...save.view,order:retainPaymentDrafts(S.cache.get(id+':order')?.order,result.order)}:await api(`/api/project-workspace/${encodeURIComponent(id)}/order`);if(save.revision===revision&&save.userId===currentUser?.id&&referenceSaves.get(id)===save){save.view=structuredClone(latest);cacheSection(id,'order',latest);syncLinkedOrder(latest.order);}}catch{/* The reference write already succeeded. */}
       }
     }catch(error){save.status='error';save.error=error.message;}
     finally{save.inFlight=false;if(referenceSaves.get(id)===save&&save.userId===currentUser?.id){showReferenceStatus(id);if(save.dirty&&save.revision!==revision&&!save.timer)void flushReferences(id);}}
@@ -290,7 +329,7 @@
     save.timer=setTimeout(()=>{save.timer=null;void flushCosting(id);},600);
   }
   function showSavedCosting(id,latest){
-    S.cache.set(id+':costing',latest);
+    cacheSection(id,'costing',latest);
     if(!costingVisible(id))return;
     const active=document.activeElement;
     if(!active?.matches('.pw-costing input')){paint();return;}
@@ -320,7 +359,7 @@
       if(save.userId!==currentUser?.id||costingSaves.get(id)!==save)return;
       if(save.revision===revision){
         loadVersions.set(id,(loadVersions.get(id)||0)+1);save.dirty=false;save.status='saved';
-        for(const k of S.cache.keys())if(k.startsWith(id+':')&&k!==id+':costing')S.cache.delete(k);
+        markStale(id,['documents']);
         // Refresh allocated bulk prices without replacing an input that is being edited.
         try{
           const latest=result.costing||await api(`/api/project-workspace/${encodeURIComponent(id)}/costing`);
@@ -364,7 +403,7 @@
   document.addEventListener('toggle',e=>{if(!e.target.matches('.pw-workspace details')||!e.target.open)return;const panel=e.target.querySelector('div'),r=e.target.getBoundingClientRect();Object.assign(panel.style,{position:'fixed',right:'auto',left:Math.max(12,r.right-panel.offsetWidth)+'px',top:Math.max(12,Math.min(r.bottom+4,innerHeight-panel.offsetHeight-12))+'px'});},true);
   function updateOrder(order){
     for(const [key,view] of S.cache)if(key.endsWith(':order')&&view.order?.id===order.id){
-      view.order=retainPaymentDrafts(view.order,order);S.cache.delete(key.replace(/:order$/,':documents'));
+      view.order=retainPaymentDrafts(view.order,order);markStale(key.slice(0,-6),['documents']);
       const save=referenceSaves.get(key.slice(0,-6));
       if(save?.dirty){for(const field of ['quotationNo','selectionNo','supplier'])view.order[field]=save.payload[field];save.view=structuredClone(view);}
     }

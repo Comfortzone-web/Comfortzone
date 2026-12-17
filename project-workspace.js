@@ -52,8 +52,25 @@ function createProjectWorkspace(d) {
     const part = match[2] || 'overview', w = project.workspace || {}, editable = key(user.role) === 'admin' || d.salesProjectAssignedTo(project,user);
     const order = visible.orderBook.find(o => o.id === w.orderId || project.orderBookNo && key(o.orderNo) === key(project.orderBookNo) || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer));
     if(req.method==='GET'&&part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:{quotations,selections},editable});}
+    if(req.method==='GET'&&part.startsWith('attachment/')){
+      const [,kind,id]=part.split('/'),file=kind==='invoice'?order?.invoices?.find(file=>file.id===decodeURIComponent(id||'')):kind==='po'?order?.po:null;
+      const data=String(file?.fileData||''),match=data.match(/^data:([^;,]*)(;base64)?,([\s\S]*)$/);
+      if(!match)return d.send(res,404,{error:'Attachment unavailable'});
+      const bytes=match[2]?Buffer.from(match[3],'base64'):Buffer.from(decodeURIComponent(match[3]));
+      const mime=['application/pdf','image/png','image/jpeg'].includes(match[1])?match[1]:'application/octet-stream';
+      const name=String(file.fileName||file.invoiceNo||'Attachment').replace(/["\r\n]/g,'');
+      res.writeHead(200,{'Content-Type':mime,'Cache-Control':'private, no-store','Content-Disposition':`inline; filename="${name}"`,'X-Content-Type-Options':'nosniff'});return res.end(bytes);
+    }
+    const bundled=part==='bundle',bundleErrors={};
+    let sharedCosting,sharedInventory,sharedReferences;
+    if(bundled){
+      const results=await Promise.allSettled([d.readCostingSheets(),d.readInventory(),referenceOptions(project,visible,user,store)]);
+      if(results[0].status==='fulfilled')sharedCosting=results[0].value;else bundleErrors.costing='Costing could not load. Retry this section.';
+      if(results[1].status==='fulfilled')sharedInventory=results[1].value;else {bundleErrors.boq='BOQ could not load. Retry this section.';bundleErrors.documents='Documents could not load. Retry this section.';}
+      if(results[2].status==='fulfilled')sharedReferences=results[2].value;else bundleErrors.order='Payments could not load. Retry this section.';
+    }
     const quote = visible.quotations.find(q=>q.id===w.quotationId) || visible.quotations.filter(q => q.salesProjectId === project.id).sort((a,b) => String(b.updatedAt || b.date).localeCompare(String(a.updatedAt || a.date)))[0];
-    const costing = ['costing','overview','links'].includes(part) ? await d.readCostingSheets() : null;
+    const costing = bundled?sharedCosting:['costing','overview','links'].includes(part) ? await d.readCostingSheets() : null;
     const sheets = costing ? costing.sheets.filter(s => key(user.role) === 'admin' || d.staffOwns(s,user)) : [];
     const sheet = w.costingSheetId ? sheets.find(s=>s.id===w.costingSheetId) : sheets.find(s=>s.id===quote?.sourceCostingSheetId);
     const costingRestricted = !!(w.costingSheetId || quote?.sourceCostingSheetId) && !sheet;
@@ -77,8 +94,8 @@ function createProjectWorkspace(d) {
     const zeroTotal=hasSavedTotal?num(savedTotal)===0:hasSavedRowTotal&&rows.reduce((sum,r)=>sum+r.qty*r.selling,0)===0;
     const totalOverride=quote&&zeroTotal?quoteTotal:hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
-    const inventory = ['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
-    const stockByModel=inventory&&['boq','overview'].includes(part)&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
+    const inventory = bundled?sharedInventory:['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
+    const stockByModel=inventory&&['boq','overview','bundle'].includes(part)&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
     const deliveries = notes.flatMap(n => (n.lines || []).map(l => ({date:n.date,dnNo:n.dnNo,id:n.id,model:l.modelNo,qty:num(l.qtyGoingOut)})));
     for (const u of project.directDeliveryUploads || []) for (const l of u.lines || []) deliveries.push({date:u.date || u.uploadedAt,dnNo:u.deliveryNoteNo || u.originalName,model:l.modelNo,qty:num(l.quantity ?? l.qty),direct:true,id:u.id});
@@ -91,9 +108,23 @@ function createProjectWorkspace(d) {
     for (const n of notes) documents.push({id:'dn:'+n.id,name:n.dnNo+'.pdf',category:'Delivery Note',date:n.date,url:'/api/project-workspace/'+project.id+'/delivery/'+n.id,linked:true});
     for (const u of project.directDeliveryUploads || []) documents.push({id:'direct:'+u.id,name:u.originalName,category:'Delivery Note',date:u.uploadedAt,url:'/api/sales-crm/projects/'+project.id+'/direct-delivery/uploads/'+u.id,linked:true});
     for (const q of visible.quotations.filter(q=>q.salesProjectId===project.id || q.id===w.quotationId)) documents.push({id:'quote:'+q.id,name:(q.no||'Quotation')+'.pdf',category:'Quotation',date:q.date,linked:true,quoteId:q.id});
-    if (order?.po?.fileData) documents.push({id:'po:'+order.id,name:order.po.fileName||'Purchase Order',category:'Purchase Order',data:order.po.fileData,linked:true});
-    if (order) for (const i of order.invoices || []) if(i.fileData) documents.push({id:'invoice:'+i.id,name:i.fileName || i.invoiceNo,category:'Invoice',date:i.invoiceDate,data:i.fileData,linked:true});
+    if (order?.po?.fileData) documents.push({id:'po:'+order.id,name:order.po.fileName||'Purchase Order',category:'Purchase Order',url:'/api/project-workspace/'+project.id+'/attachment/po',linked:true});
+    if (order) for (const i of order.invoices || []) if(i.fileData) documents.push({id:'invoice:'+i.id,name:i.fileName || i.invoiceNo,category:'Invoice',date:i.invoiceDate,url:'/api/project-workspace/'+project.id+'/attachment/invoice/'+encodeURIComponent(i.id),linked:true});
     const docs = documents.filter(f=>!(w.hiddenDocuments||[]).includes(f.id)).map(f=>({...f,...w.documentOverrides?.[f.id]}));
+    if(req.method==='GET'&&bundled){
+      const sections={};
+      if(!bundleErrors.boq)sections.boq={rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))};
+      if(costingRestricted)bundleErrors.costing='You do not have access to the linked costing sheet';
+      if(!bundleErrors.costing)sections.costing={rows,totalCost,totalSale,totalOverride:totalOverride??null,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable};
+      if(!bundleErrors.order){
+        const {quotations,selections}=sharedReferences;
+        const metadataOrder=order?{...order,paymentReceived:received(order)}:null;
+        if(metadataOrder){metadataOrder.invoices=(order.invoices||[]).map(({fileData,...invoice})=>({...invoice,hasAttachment:!!fileData,attachmentUrl:fileData?'/api/project-workspace/'+project.id+'/attachment/invoice/'+encodeURIComponent(invoice.id):undefined}));if(order.po){const {fileData,...po}=order.po;metadataOrder.po={...po,hasAttachment:!!fileData};}}
+        sections.order={order:metadataOrder,references:{quotations,selections},editable};
+      }
+      if(!bundleErrors.documents)sections.documents={documents:docs.map(({data,...file})=>file)};
+      return d.send(res,200,{sections,errors:bundleErrors});
+    }
     if(req.method === 'GET') {
       if (part.startsWith('file/')) {
         const file=(w.documents||[]).find(f=>f.id===part.slice(5)); if(!file)return d.send(res,404,{error:'File not found'});

@@ -436,3 +436,5 @@ body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions img {
 .pw-workspace .pw-payments .pw-invoice-number { display: block; width: 100%; min-height: 26px; padding: 2px 4px; border: 0; background: transparent; color: #0755cf; font-size: 12px; font-weight: 400; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pw-workspace .pw-payments .pw-invoice-number:hover { text-decoration: underline; }
 .pw-workspace .pw-payments .pw-invoice-number:focus-visible { outline: 2px solid #8bb5ff; outline-offset: -2px; }
+
+.pw-refresh-error { display: flex; align-items: center; gap: 8px; padding: 5px 8px; margin-bottom: 8px; border: 1px solid #f2dfb9; border-radius: 6px; color: #82622c; background: #fffaf0; font-size: 12px; }
