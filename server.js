@@ -2230,6 +2230,20 @@ function workflowCanAccess(project, user) {
   return !!project && (!isStaff(user) || !!project.ownerId && project.ownerId === user.id);
 }
 
+function preserveVrvContent(project, next) {
+  if (project?.workflowMode !== 'vrv' || next.workflowMode !== 'vrv') return next;
+  // A stale full-project save must not erase data another login just extracted.
+  if (project.extracted?.vrv?.vrvRows?.length && !next.extracted?.vrv?.vrvRows?.length && !next.vrv?.reportCleared) {
+    next.extracted ||= {};
+    next.extracted.vrv = project.extracted.vrv;
+  }
+  if (project.tables?.vrvSchedule?.rows?.length && !next.tables?.vrvSchedule?.rows?.length && !next.vrv?.scheduleCleared) {
+    next.tables ||= {};
+    next.tables.vrvSchedule = project.tables.vrvSchedule;
+  }
+  return next;
+}
+
 function workflowSalesPerson(project, users = []) {
   return cleanCell(users.find(item => item.id === project.ownerId)?.name || project.salesPerson || project.details?.preparedBy || "");
 }
@@ -5701,6 +5715,7 @@ async function handleApi(req, res) {
       next.salesPerson = project ? workflowSalesPerson(project, req.authSettings?.users || []) : user.name;
       next.createdById = project ? project.createdById || "" : user.id;
       next.createdByName = project ? project.createdByName || cleanCell(project.details?.preparedBy || "") : user.name;
+      preserveVrvContent(project, next);
       try { await writeProject(next); } catch(error) { return send(res,error.status || 500,{error:error.message}); }
       return send(res, 200, next);
     }
@@ -5866,6 +5881,10 @@ async function handleApi(req, res) {
       const bytes = await readUpload(`projects/${projectId}`, upload.storedName);
       if (!bytes) return send(res, 400, { error: "VRV file not found" });
       const extracted = extractVrvFile(bytes, upload.originalName);
+      const latestProject = await readProject(projectId);
+      latestProject.extracted ||= {};
+      latestProject.extracted.vrv = extracted;
+      await writeProject(latestProject);
       return send(res, 200, extracted);
     }
   }

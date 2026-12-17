@@ -299,6 +299,7 @@ async function vrvAction(action) {
     vrvData().selectionMode=nextMode;
     vrvData().step=2;
     state.tables.vrvSchedule.rows=[];
+    data.scheduleCleared=true;
     state.tables.costing.rows=[];
     state.tables.boq.rows=[];
     if(nextMode==='manual')vrvManualPrefill();
@@ -314,13 +315,13 @@ async function vrvAction(action) {
   if(action==='clear-table'){
     if(!confirm('Clear the current VRV table? This removes its extracted and edited rows.'))return;
     if(data.step===1)state.tables.thermal.rows=[];
-    else if(data.step===2){if(data.selectionMode==='manual'){const manual=vrvManualData();manual.regenerateSourceSystems||={};manual.indoor.forEach(row=>{if(row.sourceKey&&row.system)manual.regenerateSourceSystems[row.sourceKey]=row.system;});manual.regenerateSystems=[...new Set([...(manual.regenerateSystems||[]),...manual.systems])];manual.dismissedSources.push(...manual.indoor.map(row=>row.sourceKey).filter(Boolean));manual.indoor=[];manual.systems=[];manual.outdoor=[];manual.refnets=[];}else{state.extracted ||= {};state.extracted.vrv={};}state.tables.vrvSchedule.rows=[];state.tables.costing.rows=[];state.tables.boq.rows=[];}
-    else state.tables.vrvSchedule.rows=[];
+    else if(data.step===2){if(data.selectionMode==='manual'){const manual=vrvManualData();manual.regenerateSourceSystems||={};manual.indoor.forEach(row=>{if(row.sourceKey&&row.system)manual.regenerateSourceSystems[row.sourceKey]=row.system;});manual.regenerateSystems=[...new Set([...(manual.regenerateSystems||[]),...manual.systems])];manual.dismissedSources.push(...manual.indoor.map(row=>row.sourceKey).filter(Boolean));manual.indoor=[];manual.systems=[];manual.outdoor=[];manual.refnets=[];}else{state.extracted ||= {};state.extracted.vrv={};data.reportCleared=true;}state.tables.vrvSchedule.rows=[];data.scheduleCleared=true;state.tables.costing.rows=[];state.tables.boq.rows=[];}
+    else {state.tables.vrvSchedule.rows=[];data.scheduleCleared=true;}
     vrvDirty();renderVrvWorkspace();return;
   }
   if(action==='menu-regenerate')return data.step===1?vrvExtract(false):vrvAction(data.step===2&&data.selectionMode==='manual'?'manual-regenerate':data.step===2?'report-extract':'regenerate');
   if(action==='manual-regenerate'){
-    try{await window.VrvManual.load();vrvManualRegenerateFromThermal();state.tables.vrvSchedule.rows=[];state.tables.costing.rows=[];state.tables.boq.rows=[];vrvDirty();await saveProject();toast('Manual selection restored from Step 1.');}
+    try{await window.VrvManual.load();vrvManualRegenerateFromThermal();state.tables.vrvSchedule.rows=[];data.scheduleCleared=true;state.tables.costing.rows=[];state.tables.boq.rows=[];vrvDirty();await saveProject();toast('Manual selection restored from Step 1.');}
     catch(error){toast(error.message||'Could not restore manual selection');}
     finally{renderVrvWorkspace();}
     return;

@@ -20,6 +20,7 @@ let preserveTableSizes = false;
 const workflowTableScrollState = {};
 let projectPersisted = false;
 let projectTouched = false;
+let workflowSaveChain = Promise.resolve();
 let inventoryState = null;
 let inventoryScreen = "dashboard";
 let inventoryDashboardSearchQuery = "";
@@ -952,6 +953,11 @@ async function loadProject(id, mode = '') {
     projectTouched = false;
     if (workflowMode(state) === 'vrv') vrvStatus = 'All changes saved';
     if (workflowMode(state) === "dx") { dxBoqPreparedId = ''; configureDxWorkflow(state, { resetTables: false }); }
+    if (workflowMode(state) === 'vrv' && state.vrv?.selectionMode !== 'manual' && !state.vrv?.scheduleCleared
+        && !state.tables?.vrvSchedule?.rows?.length && state.extracted?.vrv?.vrvRows?.length) {
+      buildVrvSchedule(state.extracted.vrv.vrvRows);
+      scheduleProjectSave();
+    }
     ensureWorkflowPreparedByDefault();
     applyCompactLayout(false);
     showCanvas();
@@ -965,7 +971,6 @@ async function loadProject(id, mode = '') {
   }
   const openedState = cached ? state : null;
   try {
-    if (cached && Date.now() - cached.loadedAt < 15000) return;
     const project = await fetchWorkflowProject(id);
     if (openSequence !== workflowOpenSequence || (cached && (projectTouched || state !== openedState))) return;
     display(project);
@@ -1049,29 +1054,51 @@ async function saveProject(options = {}) {
   if (!state) return;
   const opts = options && typeof options === "object" ? options : {};
   if (!opts.auto) projectTouched = true;
-  if (!projectTouched && !opts.force && !opts.manual) return;
-  const workflowStarted = workflowAutosaveReady();
-  if (!workflowStarted && !opts.allowHidden) {
-    if (opts.manual) toast("Enter a Project Name, Client Name, or extract thermal data before saving.");
-    return;
-  }
-  state.visible = workflowStarted;
-  state.title = state.details.project || state.details.customer || "Untitled Project";
-  state = await api(`/api/projects/${state.id}`, { method: "PUT", body: JSON.stringify(state) });
-  workflowProjectCache.set(state.id,{project:structuredClone(state),loadedAt:Date.now()});
-  projectPersisted = true;
-  projectTouched = false;
-  if (workflowMode(state) === 'vrv') {
-    vrvStatus = 'All changes saved';
-    const status = canvas.querySelector('[data-vrv-status]');
-    if (status) status.textContent = vrvStatus;
-    const number = canvas.querySelector('[data-vrv-number]');
-    if (number && document.activeElement !== number) number.value = state.selectionNumber || '';
-  }
-  if (state.visible && !new URLSearchParams(location.search).get("project")) {
-    history.replaceState(null, "", `?project=${state.id}`);
-  }
-  if (opts.manual || opts.showToast) toast("Workflow saved");
+  const projectId = state.id;
+  const pending = workflowSaveChain.catch(() => {}).then(async () => {
+    if (!state || state.id !== projectId || (!projectTouched && !opts.force && !opts.manual)) return;
+    const workflowStarted = workflowAutosaveReady();
+    if (!workflowStarted && !opts.allowHidden) {
+      if (opts.manual) toast("Enter a Project Name, Client Name, or extract thermal data before saving.");
+      return;
+    }
+    state.visible = workflowStarted;
+    state.title = state.details.project || state.details.customer || "Untitled Project";
+    const snapshot = structuredClone(state);
+    projectTouched = false;
+    let saved;
+    try {
+      saved = await api(`/api/projects/${projectId}`, { method: "PUT", body: JSON.stringify(snapshot) });
+    } catch (error) {
+      if (state?.id === projectId) projectTouched = true;
+      throw error;
+    }
+    if (state?.id !== projectId) return;
+    if (!projectTouched) state = saved;
+    else {
+      state.updatedAt = saved.updatedAt;
+      if (state.selectionNumber === snapshot.selectionNumber || !state.selectionNumber) state.selectionNumber = saved.selectionNumber;
+    }
+    projectPersisted = true;
+    if (!projectTouched) workflowProjectCache.set(projectId,{project:structuredClone(state),loadedAt:Date.now()});
+    else {
+      workflowProjectCache.delete(projectId);
+      debounceSaveProject();
+    }
+    if (workflowMode(state) === 'vrv' && !projectTouched) {
+      vrvStatus = 'All changes saved';
+      const status = canvas.querySelector('[data-vrv-status]');
+      if (status) status.textContent = vrvStatus;
+      const number = canvas.querySelector('[data-vrv-number]');
+      if (number && document.activeElement !== number) number.value = state.selectionNumber || '';
+    }
+    if (state.visible && !new URLSearchParams(location.search).get("project")) {
+      history.replaceState(null, "", `?project=${state.id}`);
+    }
+    if (opts.manual || opts.showToast) toast("Workflow saved");
+  });
+  workflowSaveChain = pending;
+  return pending;
 }
 
 async function ensureProjectSaved(options = {}) {
@@ -14548,12 +14575,14 @@ async function extractDocxDocumentXml(file) {
 }
 
 async function extractVrvUpload(uploadId) {
+  await workflowSaveChain.catch(() => {});
   const extracted = await api(`/api/projects/${state.id}/extract/vrv`, {
     method: "POST",
     body: JSON.stringify({ uploadId })
   });
   state.extracted = state.extracted || {};
   state.extracted.vrv = extracted;
+  if (state.vrv) state.vrv.reportCleared = false;
   if (extracted.projectName && !state.details.project) state.details.project = extracted.projectName;
   await ensureWorkflowCostingPriceList();
   if (extracted.materialRows && extracted.materialRows.length) {
@@ -14569,6 +14598,7 @@ async function extractVrvUpload(uploadId) {
     buildVrvSchedule(extracted.vrvRows);
   } else {
     state.tables.vrvSchedule.rows = [];
+    if (state.vrv) state.vrv.scheduleCleared = true;
   }
   autoLayoutWorkflow();
   toast(extracted.message || "VRV extraction completed");
@@ -14866,6 +14896,7 @@ function dxColumnForSource(column) {
 }
 
 function buildVrvSchedule(sourceRows) {
+  if (state.vrv) state.vrv.scheduleCleared = false;
   const thermalLookup = createThermalScheduleLookup();
   const indoorMap = new Map(state.lookup.indoorData.map(item => [norm(item.fcu), item]));
   const outdoorMap = new Map(state.lookup.outdoorData.map(item => [norm(item.model), item]));
