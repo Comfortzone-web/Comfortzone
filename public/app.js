@@ -9906,7 +9906,7 @@ function renderWorkflowList(projects) {
       <td class="workflow-sales-person">${escapeHtml(project.salesPerson || project.preparedBy || "—")}</td>
       <td><span class="workflow-status ${project.quotationDone ? 'done' : 'pending'}">${project.quotationDone ? 'Quotation Done' : 'Quotation Pending'}</span></td>
       <td><div class="project-card-actions">
-        <button class="workflow-menu-button" type="button" data-workflow-menu="${project.id}" aria-label="Workflow actions">...</button>
+        <button class="workflow-menu-button" type="button" data-workflow-menu="${project.id}" aria-label="Workflow actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
         <div class="workflow-row-menu hidden" data-workflow-menu-panel="${project.id}">
           <button type="button" data-workflow-action="open" data-project-id="${project.id}">Open</button>
           <button type="button" data-workflow-action="clone" data-project-id="${project.id}">Clone</button>
@@ -12680,13 +12680,13 @@ function handlePurchaseMenuAction(action, idValue) {
     const supplier = (purchaseState.suppliers || []).find(item => item.id === idValue);
     if (supplier) return openPurchaseSupplierModal(supplier);
   }
-  if (action === "ool-oc") { showInventory("ool"); setTimeout(()=>window.OOL.openOC(idValue),300); return; }
+  if (action === "ool-oc") { showInventory("ool"); setTimeout(()=>window.OOL.openPurchaseOC(idValue),300); return; }
   if (action === "delete-po-supplier") return deletePurchaseSupplier(idValue);
 }
 
 function purchaseOrderActionMenu(order) {
   const items = [{ label: "View", action: "view-po", id: order.id }];
-  if (String(order.supplierName||'').toUpperCase().replace(/[^A-Z0-9]/g,'') === "DAIKINAIRCONDITIONINGLLC") items.push({label:"Add OC",action:"ool-oc",id:order.id});
+  if (order.canEditOC!==false && String(order.supplierName||'').toUpperCase().replace(/[^A-Z0-9]/g,'') === "DAIKINAIRCONDITIONINGLLC") items.push({label:order.hasOC?"Edit OC":"Add OC",action:"ool-oc",id:order.id});
   if (canEditPurchaseSupplier(order.supplierName)) items.push({ label: "Edit", action: "edit-po", id: order.id }, { label: "Revision", action: "revision-po", id: order.id });
   items.push({ label: "Download", action: "download-po", id: order.id });
   if (!isStaffUser()) items.push({ label: "Delete", action: "delete-po", id: order.id, danger: true });

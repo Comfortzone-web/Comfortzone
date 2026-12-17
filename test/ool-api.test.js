@@ -3,8 +3,8 @@ test('OOL integrates future POs and SD-based Supplier DN receipts without doubli
  const root=path.join(__dirname,'..'),temp=fs.mkdtempSync(path.join(os.tmpdir(),'ool-api-'));
  const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
  fs.writeFileSync(path.join(temp,'server.js'),fs.readFileSync(path.join(root,'server.js'),'utf8').replace('const PORTS = [5175, 5176, 5177, 8085];',`const PORTS = [${port}];`));
- for(const file of ['project-progress.js','maintenance-api.js','maintenance-store.js','maintenance-billing.js','cheque-management.js','ool.js'])fs.copyFileSync(path.join(root,file),path.join(temp,file));fs.mkdirSync(path.join(temp,'data'));fs.writeFileSync(path.join(temp,'data/ool-opening.json'),JSON.stringify(require('./fixtures/ool-opening')));
- const server=spawn(process.execPath,['server.js'],{cwd:temp,env:{...process.env,SUPABASE_URL:'',SUPABASE_KEY:''},stdio:['ignore','pipe','pipe']});let logs='';server.stdout.on('data',x=>logs+=x);server.stderr.on('data',x=>logs+=x);
+ for(const file of fs.readdirSync(root).filter(file=>file.endsWith('.js')&&file!=='server.js'))fs.copyFileSync(path.join(root,file),path.join(temp,file));fs.mkdirSync(path.join(temp,'public'));fs.copyFileSync(path.join(root,'public/dx-boq.js'),path.join(temp,'public/dx-boq.js'));fs.mkdirSync(path.join(temp,'data'));fs.writeFileSync(path.join(temp,'data/ool-opening.json'),JSON.stringify(require('./fixtures/ool-opening')));
+ const server=spawn(process.execPath,['server.js'],{cwd:temp,env:{...process.env,NODE_PATH:[path.join(root,'node_modules'),process.env.NODE_PATH].filter(Boolean).join(path.delimiter),SUPABASE_URL:'',SUPABASE_KEY:''},stdio:['ignore','pipe','pipe']});let logs='';server.stdout.on('data',x=>logs+=x);server.stderr.on('data',x=>logs+=x);
  try{const base=`http://127.0.0.1:${port}`;for(let i=0;i<60;i++){try{await fetch(base+'/api/auth/me');break;}catch{}await new Promise(r=>setTimeout(r,100));}
  const json=b=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const login=await fetch(base+'/api/auth/login',json({email:'admin@comfortzone.local',password:'admin123'}));assert.equal(login.status,200,logs);const cookie=login.headers.get('set-cookie').split(';')[0];
  const req=async(url,b,method)=>{const o=b?json(b):{};if(method)o.method=method;const r=await fetch(base+url,{...o,headers:{...o.headers,Cookie:cookie}});return {status:r.status,data:await r.json()};};const ok=async(url,b)=>{const r=await req(url,b);assert.equal(r.status,200,JSON.stringify(r.data));return r.data;};
@@ -66,5 +66,5 @@ test('OOL integrates future POs and SD-based Supplier DN receipts without doubli
  await ok(`/api/inventory/supplier-dns/${ocDnId}/cancel`,{});synced=await ok('/api/ool');assert.equal(synced.lines.find(x=>x.id===ocLine.id).received,0);assert.equal(synced.lines.find(x=>x.id===ocLine.id).available,3);
  assert.equal(synced.receipts.some(r=>r.sourceId==='supplier:'+ocDnId),false);
 
- }finally{server.kill();await new Promise(r=>server.once('exit',r));fs.rmSync(temp,{recursive:true,force:true});}
+ }finally{if(server.exitCode===null&&server.signalCode===null){server.kill();await new Promise(r=>server.once('exit',r));}fs.rmSync(temp,{recursive:true,force:true});}
 });

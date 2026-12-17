@@ -25,7 +25,7 @@ test("OOL List keeps long project, model and PO values in allocated columns", ()
   const model = "A-VERY-LONG-MODEL-NUMBER-123456789";
   const html = context.listTableHTML([{
     id: "line-1", available: 1, sor: "SOR-1", sd: "SD-1", poNo: "PO-12345678901234567890", poId: "po-1",
-    opening: true, project, model, orderQty: 1, confirmedQty: 1, requested: 1, deliveryConfirmed: 0, received: 0,
+    documentDate: "2026-12-04", opening: true, project, model, orderQty: 1, confirmedQty: 1, requested: 1, deliveryConfirmed: 0, received: 0,
     priceCents: 12000, amountCents: 12000, status: "Order Confirmed"
   }]);
 
@@ -35,6 +35,8 @@ test("OOL List keeps long project, model and PO values in allocated columns", ()
   assert.ok(widths[3] > widths[11]);
   assert.ok(widths[4] > widths[11]);
   assert.equal(widths[4], 16);
+  assert.equal(widths[2], 13);
+  assert.match(html, /class="ool-po-date">04\/12\/2026<\/small>/);
   assert.ok(widths[7] > widths[5]);
   assert.ok(widths[8] > widths[5]);
   assert.match(html, /Order<br>Qty/);
@@ -48,6 +50,6 @@ test("OOL List keeps long project, model and PO values in allocated columns", ()
   assert.match(html, /class="ool-model-name" title="A-VERY-LONG-MODEL/);
   assert.match(html, /class="ool-po-number"[^>]*>.*PO-12345678901234567890/);
   assert.doesNotMatch(html, /Opening balance/);
-  assert.match(styles, /\.ool-list-table input\.ool-project-input\{[^}]*text-overflow:ellipsis;white-space:nowrap/);
+  assert.match(styles, /\.ool-list-table textarea\.ool-project-input\{[^}]*white-space:pre-wrap;overflow-wrap:anywhere/);
   assert.match(styles, /\.ool-list-table \.ool-model-name\{[^}]*text-overflow:ellipsis;white-space:nowrap/);
 });

@@ -281,3 +281,17 @@ test('Startup database errors keep their real cause rather than claiming a revis
  const db={from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:null,error:null})})}),insert:async()=>({error:{code:'42501',message:'write permission denied'}})})};
  const ledger=createLedger({dataDir:'.',supabase:db,table:'app_data',readPO:async()=>({orders:[]})});await assert.rejects(ledger.ready,/OOL database write failed: write permission denied/);
 });
+test('PO project assignment updates every matching material and request atomically',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ool-po-project-'));
+ const ledger=createOol({dataDir:dir,readPO:async()=>({orders:[]}),readJson:async r=>r.body,send:(res,status,data)=>{res.status=status;res.data=data;}});await ledger.ready;
+ try{await ledger.transaction(admin,'fixture',s=>{s.lines=s.lines.slice(0,3);s.lines[0].poNo='PO-1';s.lines[1].poNo='PO-1';s.lines[2].poNo='PO-2';s.requests=[{id:'req',lines:[{lineId:s.lines[0].id,qty:0,confirmed:0,cancelled:0,project:'Old'}]}];});
+ const route=async projects=>{const res={};await ledger.route({method:'POST',body:{projects,revision:(await ledger.read()).revision}},res,{pathname:'/api/ool/po-projects'},admin);return res;};
+ assert.equal((await route([{poNo:'PO-1',project:'Villa'}])).status,200);
+ let s=await ledger.read();assert.deepEqual(s.lines.slice(0,2).map(l=>l.projectOverride),['Villa','Villa']);assert.equal(s.requests[0].lines[0].project,'Villa');assert.notEqual(s.lines[2].project,'Villa');
+ assert.notEqual((await route([{poNo:'PO-1',project:'Wrong'},{poNo:'Missing',project:'X'}])).status,200);assert.equal((await ledger.read()).lines[0].project,'Villa');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('Edit OC saves SOR corrections and totals without adding confirmed quantity',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ool-edit-oc-'));const ledger=createOol({dataDir:dir,readPO:async()=>({orders:[]}),readJson:async r=>r.body,send:(res,status,data)=>{res.status=status;res.data=data;}});await ledger.ready;
+ try{const line=(await ledger.read()).lines.find(l=>l.confirmedQty>0);const before=line.confirmedQty;const res={};await ledger.route({method:'POST',body:{revision:(await ledger.read()).revision,lines:[{id:line.id,date:'2026-12-04',confirmedQty:before,sd:line.sd,sor:'5S-UPDATED',price:line.priceCents/100}]}},res,{pathname:'/api/ool/edit-oc'},admin);assert.equal(res.status,200);const saved=(await ledger.read()).lines.find(l=>l.id===line.id);assert.equal(saved.sor,'5S-UPDATED');assert.equal(saved.confirmedQty,before);assert.equal(saved.ocDate,'2026-12-04');}finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

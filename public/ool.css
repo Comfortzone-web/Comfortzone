@@ -31,8 +31,8 @@
 .ool-list-table th,.ool-list-table td{text-align:center;min-width:0;max-width:100%;overflow:hidden;vertical-align:middle}
 .ool-list-table th{white-space:normal;overflow-wrap:anywhere}
 .ool-list-table th:nth-child(2){width:8%}
-.ool-list-table th:nth-child(3){width:10%}
-.ool-list-table th:nth-child(4){width:17%}
+.ool-list-table th:nth-child(3){width:13%}
+.ool-list-table th:nth-child(4){width:14%}
 .ool-list-table th:nth-child(5){width:16%}
 .ool-list-table th:nth-child(6),.ool-list-table th:nth-child(7){width:5%}
 .ool-list-table th:nth-child(8),.ool-list-table th:nth-child(9){width:7%;overflow-wrap:normal;white-space:nowrap}
@@ -42,11 +42,11 @@
 .ool-table.ool-list-table th:first-child:has(input){width:3%}
 .ool-list-table input[type=checkbox]{display:block;width:15px;height:15px;margin:auto;padding:0}
 .ool-list-table input:not([type=checkbox]){min-width:0;max-width:100%;box-sizing:border-box}
-.ool-list-table input.ool-project-input{display:block;width:100%;min-width:0;max-width:100%;height:32px;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#102344;text-align:center;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;cursor:text}
-.ool-list-table input.ool-project-input:hover{border-color:#d5e1f3;background:#fff}
-.ool-list-table input.ool-project-input:focus{border-color:#5083da;background:#fff;text-overflow:clip}
-.ool-list-table input.ool-project-input.is-saving{background:#f3f7fc;opacity:.75}
-.ool-list-table input.ool-project-input.is-error{border-color:#d65b5b;background:#fff7f7}
+.ool-list-table textarea.ool-project-input{display:block;width:100%;min-width:0;max-width:100%;height:32px;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#102344;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;resize:none;cursor:text;font:inherit;line-height:1.35}
+.ool-list-table textarea.ool-project-input:hover{border-color:#d5e1f3;background:#fff}
+.ool-list-table textarea.ool-project-input:focus{border-color:#5083da;background:#fff;text-overflow:clip}
+.ool-list-table textarea.ool-project-input.is-saving{background:#f3f7fc;opacity:.75}
+.ool-list-table textarea.ool-project-input.is-error{border-color:#d65b5b;background:#fff7f7}
 .ool-list-table .ool-model-name{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ool-list-table .ool-po-number{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ool-list-table .ool-po-number span,.ool-list-table .ool-po-number button.ool-link{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
@@ -279,3 +279,28 @@
 .ool-access-table th:first-child{width:64%}.ool-access-table th:not(:first-child),.ool-access-table td:not(:first-child){width:18%;text-align:center}.ool-access-table td{padding:8px}.ool-access-table input{margin:0}
 
 .ool-dialog .ool-access-table>thead>tr>th{width:auto!important}.ool-dialog .ool-access-table{table-layout:fixed}
+
+/* Compact OOL register; keep full purchase-order references readable. */
+.ool-table.ool-list-table{font-size:12px;line-height:1.35}
+.ool-list-table>thead>tr>th{padding:7px 5px;font-size:11px}
+.ool-list-table>tbody>tr>td{padding:5px;height:46px}
+.ool-list-table .ool-po-number,.ool-list-table .ool-po-number span,.ool-list-table .ool-po-number button.ool-link{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.3;font-size:12px}
+.ool-list-table small.ool-po-date{margin-top:2px;font-size:10px;line-height:1.2;color:#78869b;white-space:nowrap}
+.ool-list-table textarea.ool-project-input{height:28px;padding:3px 4px;font-size:12px}
+.ool-list-table .ool-badge{padding:3px 5px;font-size:10px;line-height:1.3}
+.ool-list-table .ool-qty{padding:3px 7px;min-width:29px}
+
+.ool-po-project-dialog{max-width:850px}
+.ool-po-project-table th,.ool-po-project-table td{text-align:left;overflow-wrap:anywhere}
+.ool-po-project-table td:first-child{font-size:11px;color:#78869b}
+.ool-po-project-table input{width:100%;height:32px;padding:5px 8px;font-size:12px}
+
+.ool-list-table textarea.ool-project-input{box-sizing:border-box;min-height:28px;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;resize:none}
+.ool-list-table textarea.ool-project-input.ool-project-long{font-size:11px}
+
+.ool-oc-dialog header h2{display:flex;align-items:center;gap:10px}
+.ool-oc-spinner{display:inline-block;flex:0 0 17px;width:17px;height:17px;border:2px solid #c9d9ee;border-top-color:#1751a3;border-radius:50%;animation:ool-spin .7s linear infinite}
+.ool-oc-spinner[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){.ool-oc-spinner{animation:none}}
+
+.ool-edit-oc-table input{width:100%;min-width:0;padding:6px;font-size:12px}.ool-edit-oc-table th:first-child{width:23%!important}.ool-edit-oc-table th:nth-child(3){width:9%!important}.ool-edit-oc-table{min-width:850px}

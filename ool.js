@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID, createHash } = require('crypto');
+const {parseSupplierSnapshot,applySupplierSnapshot}=require('./ool-supplier-snapshot');
 const norm = v => String(v || '').trim().toUpperCase();
 const isDaikinSupplier=value=>norm(value).replace(/[^A-Z0-9]/g,'')==='DAIKINAIRCONDITIONINGLLC';
 const qty = v => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw Error('Quantities must be non-negative whole numbers'); return n; };
@@ -13,9 +14,10 @@ function balances(s) {
   for(const r of s.requests)for(const x of r.lines){const t=get(x.lineId);t.requested+=x.qty-x.confirmed-(x.cancelled||0);t.confirmed+=x.confirmed;}
   for(const r of s.receipts)for(const x of r.allocations){const t=get(x.lineId);t.received+=x.qty;if(x.requestLineId)t.requestedReceived+=x.qty;}
   const lines = s.lines.map(l => {
-    const {received,requested,confirmed,requestedReceived}=get(l.id);
+    const {received:allocatedReceived,requested,confirmed,requestedReceived}=get(l.id);
+    const received=allocatedReceived+(l.openingDeliveredQty||0);
     const activeConfirmed = Math.max(0,confirmed-requestedReceived);
-    const remaining = l.confirmedQty-received;
+    const remaining = l.confirmedQty-received-(l.openingAdjustmentQty||0);
     const available = remaining-requested-activeConfirmed;
     if (available < 0 || remaining < 0) throw Error('Quantity allocation conflict. Refresh and retry.');
     return {...l,received,remaining,available,requested,deliveryConfirmed:activeConfirmed,amountCents:remaining*l.priceCents,
@@ -28,7 +30,8 @@ function orderMatchReferences(s){return balances(s).lines.filter(l=>l.confirmedQ
 function normalizeMissingItems(lines) {
   const counts=new Map();for(const l of lines){if(!l.supplierItem||l.supplierItem==='(blank)'||/^source-row-/.test(l.supplierItem)){const base=[l.sd,l.sor,l.poNo,l.model].join('|');const n=(counts.get(base)||0)+1;counts.set(base,n);l.supplierItem=`unassigned-${l.model}-${n}`;l.sourceKey=[l.sd,l.sor,l.poNo,l.supplierItem,l.model].join('|');}}return lines;
 }
-function parseImport(rows,{warnings=[]}={}) {
+function parseImport(rows,{warnings=[],filename=''}={}) {
+  const snapshot=parseSupplierSnapshot(rows,{warnings,filename});if(snapshot)return snapshot;
   const out=[];let sd='',sor='',po='',project='';
   for(let i=0;i<rows.length;i++){
     const r=rows[i],text=v=>String(v??'').trim();
@@ -74,6 +77,10 @@ function reconcileImportRows(s,rows,{preview=false,date='',hash='',filename=''}=
       }
       if(matches.length>1)throw Error('Multiple existing OOL rows match this supplier line; review before applying');
       let old=matches[0];
+      if(row.snapshotOrderQty!==undefined){
+        if(!old){const candidates=draft.lines.filter(l=>l.poId&&samePo(l)&&sameModel(l)&&!l.confirmedQty);if(candidates.length>1)throw Error('Multiple tracked PO lines match this supplier snapshot');old=candidates[0];}
+        const applied=applySupplierSnapshot(draft,row,old,balances);output.push(applied);if(preview)Object.assign(s,draft);continue;
+      }
       if(old&&processed.has(old.id)&&processed.get(old.id)!==row.sourceKey)throw Error('Multiple supplier rows match the same OOL line; review the quantities before applying');
       const pending=draft.lines.filter(l=>l.poId&&samePo(l)&&sameModel(l)&&l.confirmedQty<l.orderQty);
       let poLine;
@@ -281,7 +288,7 @@ function createOol(ctx) {
       if(req.method==='GET'){const s=balances(await read());if(action==='delivery-note'){const sourceId=url.searchParams.get('sourceId')||'';if(!s.receipts.some(r=>r.sourceId===sourceId))return ctx.send(res,404,{error:'Delivered note not found'});return ctx.downloadDeliveryNote(res,sourceId);}if(action==='attachment'){const oc=s.ocs.find(o=>o.hash===url.searchParams.get('hash'));if(!oc?.attachment)throw Error('Source document not found');const bytes=await ctx.readUpload('ool',oc.attachment.storedName);if(!bytes)throw Error('Source document unavailable');res.writeHead(200,{'Content-Type':oc.attachment.mimeType,'Content-Disposition':`attachment; filename="${oc.attachment.filename.replace(/["\r\n]/g,'')}"`});return res.end(bytes);}const [pos,sources]=await Promise.all([ctx.readPO(),ctx.receiptSources()]);return ctx.send(res,200,clientView({...s,contacts:deliveryContacts(req.authSettings?.users),sources,orders:pos.orders.filter(p=>s.lines.some(l=>l.poId===p.id)&&(norm(user.role)!=='STAFF'||(user.purchaseSupplierAccess||[]).some(x=>(x.view||x.edit)&&norm(x.supplierName).replace(/[^A-Z0-9]/g,'')===norm(p.supplierName).replace(/[^A-Z0-9]/g,'')))).map(p=>({id:p.id,poNo:p.poNo,items:p.items,project:p.projectName}))},req));}
       if(action==='extract'||action==='import-preview'){const parts=ctx.parseMultipart(await ctx.collect(req),req.headers['content-type']||'');const f=parts.find(p=>p.filename);if(!f)throw Error('Choose a file');const hash=createHash('sha256').update(f.body).digest('hex');
         let detected;
-        if(action==='import-preview'){const warnings=[],lines=parseImport(ctx.xlsxRows(f.body),{warnings});detected={lines:reconcileImportRows(structuredClone(await read()),lines,{preview:true}),warnings};}
+        if(action==='import-preview'){const warnings=[],lines=parseImport(ctx.xlsxRows(f.body),{warnings,filename:f.filename});const orders=(await ctx.readPO()).orders;for(const line of lines)if(line.snapshotOrderQty!==undefined&&!line.project)line.project=orders.find(order=>poMatchKey(order.poNo)===poMatchKey(line.poNo))?.projectName||'';detected={lines:reconcileImportRows(structuredClone(await read()),lines,{preview:true}),warnings};}
         else detected=await ctx.extract(f);
         const attachment={storedName:hash+path.extname(f.filename).toLowerCase(),filename:f.filename,mimeType:f.mimeType||'application/octet-stream'};if(ctx.saveUpload)await ctx.saveUpload('ool',attachment.storedName,f.body,attachment.mimeType);
         return ctx.send(res,200,{...detected,hash,filename:f.filename,attachment});}
@@ -289,6 +296,20 @@ function createOol(ctx) {
       const result=await transaction(user,action,async s=>{
         const view=balances(s); const find=id=>{const l=s.lines.find(l=>l.id===id);if(!l)throw Error('Material not found');return l;};
         if(action==='project'){find(b.id).projectOverride=String(b.project||'');find(b.id).project=String(b.project||'');}
+        else if(action==='edit-oc'){
+          if(b.attachment&&(!/^[a-f0-9]{64}$/.test(b.hash||'')||!new RegExp('^'+b.hash+'\\.(pdf|png|jpg|jpeg|xlsx)$','i').test(b.attachment.storedName||'')))throw Error('Invalid OC attachment');
+          if(!Array.isArray(b.lines)||!b.lines.length)throw Error('Select OC materials');const seen=new Set();
+          for(const row of b.lines){if(seen.has(row.id))throw Error('Duplicate OC material');seen.add(row.id);const line=find(row.id),current=view.lines.find(l=>l.id===line.id);if(!line.confirmedQty&&!Number(row.confirmedQty))continue;const n=qty(row.confirmedQty);if(current.received>=line.orderQty&&n!==line.confirmedQty)throw Error('Fully delivered OC quantity is locked');const price=cents(row.price),sd=String(row.sd||'').trim(),sor=String(row.sor||'').trim();if(!row.date||n>line.orderQty||n<line.confirmedQty-current.available)throw Error('OC quantity must cover committed materials and stay within PO quantity');if(sor&&!/^5S/i.test(sor))throw Error('SOR must start with 5S');if((current.requested||current.deliveryConfirmed||current.received)&&price!==line.priceCents)throw Error('Unit price on committed materials cannot change');Object.assign(line,{confirmedQty:n,priceCents:price,sd,sor,ocDate:row.date,originalAmountCents:n*price});for(const request of s.requests)for(const item of request.lines.filter(item=>item.lineId===line.id)){item.sd=sd;item.sor=sor;}}
+          s.ocs.push({id:randomUUID(),action:'edit',hash:b.hash||'',filename:b.filename||'',attachment:b.attachment,lines:b.lines,userId:user.id,at:new Date().toISOString()});
+        }
+        else if(action==='po-projects'){
+          if(!Array.isArray(b.projects)||!b.projects.length)throw Error('Enter a project name for a PO');
+          const changes=new Map();
+          for(const row of b.projects){const key=String(row.poNo||'').trim().toUpperCase(),project=String(row.project||'').trim();if(!key||project.length>250||changes.has(key))throw Error('Invalid or duplicate PO project');if(!s.lines.some(l=>String(l.poNo||'').trim().toUpperCase()===key))throw Error('PO not found');changes.set(key,project);}
+          const updated=new Map();
+          for(const line of s.lines){const key=String(line.poNo||'').trim().toUpperCase();if(changes.has(key)){line.project=line.projectOverride=changes.get(key);updated.set(line.id,line.project);}}
+          for(const request of s.requests)for(const row of request.lines)if(updated.has(row.lineId))row.project=updated.get(row.lineId);
+        }
         else if(action==='delete-lines'){
           if(!Array.isArray(b.ids)||!b.ids.length)throw Error('Select OOL materials to delete');
           const ids=[...new Set(b.ids)],lines=ids.map(find);
@@ -301,7 +322,7 @@ function createOol(ctx) {
           s.deletedLines.push(...lines.map(l=>({...l,deletedAt:new Date().toISOString(),deletedBy:user.id})));
           s.lines=s.lines.filter(l=>!ids.includes(l.id));
         }
-        else if(action==='split') {const l=find(b.id),n=qty(b.qty);if(!n||n>=l.orderQty||n>l.orderQty-l.confirmedQty)throw Error('Split only an unconfirmed portion of this PO line');const original=l.poOrderedQty||l.orderQty;l.orderQty-=n;l.poOrderedQty=original;s.lines.push({...l,id:randomUUID(),splitFromId:l.id,orderQty:n,poOrderedQty:original,confirmedQty:0,sd:'',sor:'',ocDate:'',originalAmountCents:undefined});}
+        else if(action==='split') {const l=find(b.id),n=qty(b.qty);if(!n||n>=l.orderQty||n>l.orderQty-l.confirmedQty)throw Error('Split only an unconfirmed portion of this PO line');const original=l.poOrderedQty||l.orderQty;l.orderQty-=n;l.poOrderedQty=original;s.lines.splice(s.lines.indexOf(l)+1,0,{...l,id:randomUUID(),splitFromId:l.id,orderQty:n,poOrderedQty:original,confirmedQty:0,sd:'',sor:'',ocDate:'',originalAmountCents:undefined});}
         else if(action==='undo-split'){
           const l=find(b.id);
           if(l.confirmedQty||s.requests.some(r=>r.lines.some(x=>x.lineId===l.id))||s.receipts.some(r=>r.allocations.some(a=>a.lineId===l.id)))throw Error('Only an unconfirmed split without delivery activity can be merged back');

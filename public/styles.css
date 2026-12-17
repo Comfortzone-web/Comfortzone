@@ -7707,8 +7707,11 @@ td[contenteditable="true"]:focus {
 }
 
 .workflow-menu-button {
+  display: inline-grid;
+  place-items: center;
   width: 44px;
   height: 40px;
+  padding: 0;
   border: 1px solid #b9cff0;
   border-radius: 8px;
   background: #fff;
@@ -7719,6 +7722,8 @@ td[contenteditable="true"]:focus {
   font-weight: 700;
   line-height: 1;
 }
+
+.workflow-menu-button svg { display: block; width: 20px; height: 20px; }
 
 .workflow-menu-button:hover {
   background: #eef6ff;
