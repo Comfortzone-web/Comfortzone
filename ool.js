@@ -224,7 +224,10 @@ function createOol(ctx) {
     const view=balances(s);
           const allocations=[];const used=new Map();for(const r of s.receipts.filter(r=>r.sourceId===b.sourceId))for(const a of r.allocations)used.set(a.sourceIndex,(used.get(a.sourceIndex)||0)+a.qty);
           for(const a of b.allocations){const l=view.lines.find(x=>x.id===a.lineId);const n=qty(a.qty);if(!l||!n)throw Error('Invalid receipt allocation');const sourceLine=source.lines[Number(a.sourceIndex)];if(!sourceLine||norm(sourceLine.model)!==norm(l.model)||norm(sourceLine.sd)!==norm(l.sd)||!l.sd)throw Error('SD and model must match the source receipt');const key=Number(a.sourceIndex);used.set(key,(used.get(key)||0)+n);if(used.get(key)>sourceLine.qty)throw Error('Allocation exceeds receipt quantity');if(allocations.filter(x=>x.lineId===l.id).reduce((t,x)=>t+x.qty,0)+n>l.remaining)throw Error('Receipt exceeds OOL balance');
-            let left=n;for(const r of s.requests)for(const x of r.lines.filter(x=>x.lineId===l.id)){const already=s.receipts.flatMap(r=>r.allocations).concat(allocations).filter(a=>a.requestLineId===x.id).reduce((n,a)=>n+a.qty,0);const take=Math.min(left,x.qty-x.cancelled-already);if(take>0){x.confirmed=Math.max(x.confirmed,already+take);allocations.push({lineId:l.id,requestLineId:x.id,qty:take,sourceIndex:key});left-=take;}}
+            const requestRows=s.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(x=>x.lineId===l.id&&x.qty-(x.cancelled||0)>0);
+            const requestCapacity=requestRows.reduce((total,x)=>total+Math.max(0,x.qty-(x.cancelled||0)-s.receipts.flatMap(r=>r.allocations).concat(allocations).filter(a=>a.requestLineId===x.id).reduce((sum,a)=>sum+a.qty,0)),0);
+            if(requestRows.length&&n>requestCapacity)throw Error('Receipt exceeds Delivery Request quantity. Review the excess before allocating Order Confirmed units.');
+            let left=n;for(const r of s.requests.filter(r=>!r.deletedAt))for(const x of r.lines.filter(x=>x.lineId===l.id)){const already=s.receipts.flatMap(r=>r.allocations).concat(allocations).filter(a=>a.requestLineId===x.id).reduce((n,a)=>n+a.qty,0);const take=Math.min(left,x.qty-x.cancelled-already);if(take>0){x.confirmed=Math.max(x.confirmed,already+take);allocations.push({lineId:l.id,requestLineId:x.id,qty:take,sourceIndex:key});left-=take;}}
             if(left)allocations.push({lineId:l.id,qty:left,sourceIndex:key});
           }s.receipts.push({id:randomUUID(),sourceId:b.sourceId,sourceLabel:source.label,dnNo:source.dnNo||'',dnDate:source.date||'',projectName:source.projectName||'',date:new Date().toISOString(),userId:user.id,allocations});
   }
@@ -257,7 +260,7 @@ function createOol(ctx) {
   }
   async function autoAllocateSupplierDn(dn,user,sourcePrefix='supplier:'){
     await ready;
-    const result={allocatedQty:0,reviewRequired:false};
+    const result={allocatedQty:0,reviewRequired:false,warnings:[]};
     await transaction(user,'Sync OOL delivery with source note',s=>{
       const sourceId=sourcePrefix+dn.id,source={label:dn.supplierDnNo||dn.id,dnNo:dn.supplierDnNo||'',date:dn.uploadedDate||'',projectName:dn.projectName||'',lines:dn.lines.map(l=>({model:l.modelNo,sd:l.sdDocument||'',qty:Number(l.finalQty||0)}))};
       reconcileSource(s,sourceId,dn.status==='Confirmed'?source:null);
@@ -271,7 +274,13 @@ function createOol(ctx) {
         const candidates=view.lines.filter(l=>(requestedIds.size?requestedIds.has(l.id):l.status==='Order Confirmed')&&norm(l.model)===norm(row.model)&&norm(l.sd)===norm(row.sd)&&l.remaining>0);
         if(candidates.length>1||!Number.isSafeInteger(left)){if(candidates.length)result.reviewRequired=true;continue;}
         if(candidates.length!==1)continue;
-        const l=candidates[0],n=Math.min(left,l.remaining-(reserved.get(l.id)||0));if(n<=0)continue;
+        const l=candidates[0];
+        const requestRows=s.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(x=>x.lineId===l.id&&x.qty-(x.cancelled||0)>0);
+        const capacity=requestRows.length?requestRows.reduce((total,x)=>total+Math.max(0,x.qty-(x.cancelled||0)-s.receipts.flatMap(r=>r.allocations).filter(a=>a.requestLineId===x.id).reduce((sum,a)=>sum+a.qty,0)),0):l.remaining;
+        const limit=Math.max(0,Math.min(l.remaining,capacity)-(reserved.get(l.id)||0));
+        if(requestRows.length&&left>limit){result.reviewRequired=true;result.warnings.push(l.model+': Quantity exceeds Delivery Request; excess requires review.');}
+        if(!requestRows.length)result.warnings.push(l.model+': Order not in Delivery Request. Using Order Confirmed quantity.');
+        const n=Math.min(left,limit);if(n<=0)continue;
         proposed.push({sourceIndex:i,lineId:l.id,qty:n});reserved.set(l.id,(reserved.get(l.id)||0)+n);
       }
       if(proposed.length){allocateReceipt(s,{sourceId,allocations:proposed},source,user);result.allocatedQty=proposed.reduce((n,a)=>n+a.qty,0);}
@@ -279,13 +288,13 @@ function createOol(ctx) {
     return result;
   }
   async function autoAllocateDirectDelivery(project,user){
-    const result={allocatedQty:0,reviewRequired:false,reviewSourceIds:[]};
+    const result={allocatedQty:0,reviewRequired:false,reviewSourceIds:[],warnings:[]};
     await ready;
     const prefix=`direct:${project.id}:`,activeIds=new Set((project.directDeliveryUploads||[]).map(u=>prefix+u.id));
     await removeSources((await read()).receipts.filter(r=>r.sourceId.startsWith(prefix)&&!activeIds.has(r.sourceId)).map(r=>r.sourceId),user);
     for(const upload of project.directDeliveryUploads||[]){
       const dn={id:upload.id,status:'Confirmed',supplierDnNo:upload.deliveryNoteNo||upload.id,uploadedDate:upload.date||'',projectName:project.name||'',lines:upload.lines.map(l=>({modelNo:l.modelNo,sdDocument:l.sdDocument,finalQty:l.quantity}))};
-      const applied=await autoAllocateSupplierDn(dn,user,`direct:${project.id}:`);result.allocatedQty+=applied.allocatedQty;
+      const applied=await autoAllocateSupplierDn(dn,user,`direct:${project.id}:`);result.allocatedQty+=applied.allocatedQty;result.warnings.push(...(applied.warnings||[]));
       if(applied.reviewRequired){result.reviewRequired=true;result.reviewSourceIds.push(`direct:${project.id}:${upload.id}`);}
     }
     return result;

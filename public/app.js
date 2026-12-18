@@ -4397,8 +4397,9 @@ async function verifySalesProjectDirectDelivery(modal, project) {
   if (payload.name?.trim() && payload.customer?.trim()) {
     salesCrmState = await api("/api/sales-crm/projects", { method: "POST", body: JSON.stringify(payload) });
   }
+  if(salesCrmState.oolAutoAllocation?.warnings?.length)toast(salesCrmState.oolAutoAllocation.warnings.join(' '));
   if (salesCrmState.oolAutoAllocation?.reviewRequired) window.OOL.reviewReceipt(salesCrmState.oolAutoAllocation.reviewSourceIds[0]);
-  toast("Delivery note verified. Delivered quantities updated successfully.");
+  toast(salesCrmState.oolAutoAllocation?.warnings?.length?salesCrmState.oolAutoAllocation.warnings.join(" "):"Delivery note verified. Delivered quantities updated successfully.");
 }
 
 async function downloadSalesProjectDirectUpload(modal, projectId, uploadId) {
@@ -13025,8 +13026,9 @@ function oolMatchDetailHtml(modelNo,sdDocument) {
   const qtyText=x=>Number.isFinite(x.remainingQty)?` · OOL Qty: ${x.remainingQty}`:'';
   const textFor=x=>`Match with ${isOC?'OC ':''}${x.sor||'OOL'}${x.poNo?' ('+x.poNo+')':''}${qtyText(x)}${x.sor?'':' — SOR not recorded'}`;
   const message=!Array.isArray(references)?'OOL match unavailable':matches.length?matches.map(textFor).join('; '):'Do Not Match OOL';
+  const warning=isOC?'Order not in Delivery Request. ':'';
   const detail=matches.length?matches.map(x=>`<span>Match with ${isOC?'<strong class="ool-match-oc">OC</strong> ':''}<strong>${escapeHtml(x.sor||'OOL')}${isOC&&x.poNo?` (${escapeHtml(x.poNo)})`:''}</strong>${!isOC&&x.poNo?` (${escapeHtml(x.poNo)})`:''}${qtyText(x)?`<strong class="ool-match-qty">${escapeHtml(qtyText(x))}</strong>`:''}${x.sor?'':' — SOR not recorded'}</span>`).join(''):escapeHtml(message);
-  return `<small class="supplier-ool-match ${matches.length?'is-match':'is-unmatched'}" title="${escapeHtml(message)}">${detail}</small>`;
+  return `<small class="supplier-ool-match ${matches.length?'is-match':'is-unmatched'}" title="${escapeHtml(message)}">${escapeHtml(warning)}${detail}</small>`;
 }
 
 function supplierLineStatusHtml(line,index) {
@@ -13127,6 +13129,7 @@ async function saveActiveSupplierDn() {
   activeSupplierDnId = dn.id;
   renderInventory();
   toast(inventoryState.oolAutoAllocation?.allocatedQty ? "Supplier DN saved and OOL updated" : "Supplier DN saved");
+  if(inventoryState.oolAutoAllocation?.warnings?.length)toast(inventoryState.oolAutoAllocation.warnings.join(' '));
   if (inventoryState.oolAutoAllocation?.reviewRequired) window.OOL.reviewReceipt("supplier:"+dn.id);
 }
 
@@ -13149,6 +13152,7 @@ async function confirmActiveSupplierDn() {
     supplierDnConfirmPending.delete(dn.id);
     if (activeView === "inventory") renderInventory();
     toast(result.oolAutoAllocation?.allocatedQty ? "Stock and OOL updated" : "Stock updated");
+    if(result.oolAutoAllocation?.warnings?.length)toast(result.oolAutoAllocation.warnings.join(' '));
     if (result.oolAutoAllocation?.reviewRequired) window.OOL.reviewReceipt("supplier:" + dn.id);
   } catch (error) {
     supplierDnConfirmPending.delete(dn.id);

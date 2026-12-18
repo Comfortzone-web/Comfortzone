@@ -8487,7 +8487,7 @@ async function inventoryView(inventory) {
   try {
     await oolApi.ready;const oolLedger=await oolApi.read(),ool=require('./ool'),lines=ool.balances(oolLedger).lines;
     const withRemaining=refs=>refs.map(ref=>({...ref,remainingQty:lines.filter(l=>inventoryNorm(l.model)===inventoryNorm(ref.model)&&inventoryNorm(l.sd)===inventoryNorm(ref.sd)&&inventoryNorm(l.sor)===inventoryNorm(ref.sor)&&inventoryNorm(l.poNo)===inventoryNorm(ref.poNo)).reduce((sum,l)=>sum+l.remaining,0)}));
-    oolRequestMatches=withRemaining(ool.requestMatchReferences(oolLedger));oolOrderMatches=withRemaining(ool.orderMatchReferences(oolLedger));
+    oolRequestMatches=ool.requestMatchReferences(oolLedger).map(ref=>({...ref,remainingQty:oolLedger.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(line=>['model','sd','sor','poNo'].every(name=>inventoryNorm(line[name])===inventoryNorm(ref[name]))).reduce((total,line)=>total+Math.max(0,line.qty-(line.cancelled||0)-oolLedger.receipts.flatMap(r=>r.allocations).filter(a=>a.requestLineId===line.id).reduce((sum,a)=>sum+a.qty,0)),0)}));oolOrderMatches=withRemaining(ool.orderMatchReferences(oolLedger));
   }
   catch (error) { console.error('OOL match lookup unavailable:', error.message); }
   const salesStore = await readSalesCrm();
