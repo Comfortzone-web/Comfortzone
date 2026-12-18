@@ -158,7 +158,7 @@ function createOol(ctx) {
     const newLine=(item,n)=>({id:randomUUID(),poId:order.id,poLineId:item.id,poNo:order.poNo,project:order.projectName,model:item.modelNo||item.description,orderQty:n,confirmedQty:0,priceCents:cents(Number(item.unitPrice||0).toFixed(2)),sd:'',sor:''});
     for(const item of items){
       const model=item.modelNo||item.description;
-      const removed=(s.deletedLines||[]).filter(l=>l.poId===order.id&&l.poLineId===item.id&&norm(l.model)===norm(model)).reduce((t,l)=>t+l.orderQty,0);
+      const removed=(s.deletedLines||[]).filter(l=>!l.restoredAt&&l.poId===order.id&&l.poLineId===item.id&&norm(l.model)===norm(model)).reduce((t,l)=>t+l.orderQty,0);
       const n=Math.max(0,qty(item.qty)-removed);
       let group=[...remaining].filter(l=>l.poLineId===item.id);
       // Some imports regenerate item IDs; only reuse a uniquely matching model.
@@ -211,7 +211,14 @@ function createOol(ctx) {
   async function po(order,previous,user){
     await ready;
     if(order.status!=='Created'||(!isDaikinSupplier(order.supplierName)&&!(await read()).lines.some(l=>l.poId===order.id)))return;
-    return transaction(user,previous?'Update Daikin PO materials':'New Daikin PO',s=>syncPo(s,order));
+    return transaction(user,previous?'Update Daikin PO materials':'New Daikin PO',s=>{
+      // Only an explicit Created PO save restores removed materials. Background
+      // startup synchronization must continue respecting OOL deletions.
+      if(isDaikinSupplier(order.supplierName)){
+        for(const line of s.deletedLines||[])if(line.poId===order.id&&!line.restoredAt){line.restoredAt=new Date().toISOString();line.restoredBy=user?.id;}
+      }
+      syncPo(s,order);
+    });
   }
   function allocateReceipt(s,b,source,user){
     const view=balances(s);

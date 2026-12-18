@@ -111,7 +111,7 @@ test('PO edits sync added models, pending quantities, row replacements and metad
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
-test('selected OOL deletion removes only eligible materials and prevents unchanged PO sync from recreating them',async()=>{
+test('selected OOL deletion protects history and explicit Created PO saves restore deleted materials',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ool-delete-'));
  const ledger=createOol({dataDir:dir,readPO:async()=>({orders:[]}),readJson:async r=>r.body,send:(res,status,data)=>Object.assign(res,{status,data})});await ledger.ready;
  const del=async ids=>{const s=await ledger.read(),res={};await ledger.route({method:'POST',body:{ids,revision:s.revision}},res,{pathname:'/api/ool/delete-lines'},staff);return res;};
@@ -121,9 +121,11 @@ test('selected OOL deletion removes only eligible materials and prevents unchang
   await ledger.transaction(admin,'delete fixtures',s=>{s.lines.push({id:'protected-received',model:'PROTECTED',sd:'SD-P',orderQty:5,confirmedQty:5,priceCents:100});s.receipts.push({id:'r',sourceId:'supplier:r',allocations:[{lineId:'protected-received',qty:1}]});});
   const before=JSON.stringify(await ledger.read());assert.equal((await del([pending.id,'protected-received'])).status,409);assert.equal(JSON.stringify(await ledger.read()),before);
   assert.equal((await del([pending.id,confirmed.id])).status,200);s=await ledger.read();assert.equal(s.lines.some(l=>l.id===pending.id||l.id===confirmed.id),false);assert.equal(s.deletedLines.length,2);assert.equal(s.receipts.length,1);
-  await ledger.po(po,po,admin);assert.equal((await ledger.read()).lines.some(l=>l.poLineId==='pending-item'),false);
+  const beforeRestart=createOol({dataDir:dir,readPO:async()=>({orders:[po]})});await beforeRestart.ready;assert.equal((await beforeRestart.read()).lines.some(l=>l.poLineId==='pending-item'),false);
+  po.items[0].qty=4;po.items[0].unitPrice=65;await ledger.po(po,po,admin);const restored=(await ledger.read()).lines.find(l=>l.poLineId==='pending-item');assert.equal(restored.orderQty,4);assert.equal(restored.priceCents,6500);assert.equal(restored.confirmedQty,0);assert.ok((await ledger.read()).deletedLines.find(l=>l.id===pending.id).restoredAt);
+  await ledger.po(po,po,admin);assert.equal((await ledger.read()).lines.filter(l=>l.poLineId==='pending-item').length,1);
   po.items.push({id:'new-item',modelNo:'ADDED-LATER',qty:2,unitPrice:25});await ledger.po(po,po,admin);assert.equal((await ledger.read()).lines.some(l=>l.poLineId==='new-item'),true);
-  const restarted=createOol({dataDir:dir,readPO:async()=>({orders:[po]})});await restarted.ready;assert.equal((await restarted.read()).lines.some(l=>l.poLineId==='pending-item'),false);
+  const restarted=createOol({dataDir:dir,readPO:async()=>({orders:[po]})});await restarted.ready;assert.equal((await restarted.read()).lines.some(l=>l.poLineId==='pending-item'),true);
   assert.equal((await del(['protected-received'])).status,409);assert.equal((await del(['missing'])).status,409);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
