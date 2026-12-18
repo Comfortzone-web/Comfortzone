@@ -675,7 +675,7 @@ async function login(event) {
 function warmViewData() {
   const run = () => {
     if (canAccessModule("cheques")) window.chequeManagement?.prefetch?.(currentUser).catch(error => console.warn(error));
-    if (canAccessModule("inventory") && ["ADMIN", "STAFF"].includes(norm(currentUser?.role))) window.OOL?.prefetch?.(currentUser).catch(error => console.warn(error));
+    if (canAccessModule("inventory") && currentOolAccess()!=='none') window.OOL?.prefetch?.(currentUser).catch(error => console.warn(error));
     if (isPoOnlyUser()) return;
     loadSalesCrm().catch(error => console.warn(error));
     loadCosting().catch(error => console.warn(error));
@@ -735,9 +735,11 @@ function isStaffUser() {
   return norm(currentUser?.role) === "STAFF";
 }
 
+function currentOolAccess(){return norm(currentUser?.role)==='ADMIN'?'edit':appSettings?.oolAccess||currentUser?.oolAccess||(norm(currentUser?.role)==='STAFF'?'edit':'none');}
 function staffPurchasePermissions(){return appSettings?.purchaseSupplierAccess||[];}
 function canEditPurchaseSupplier(name=''){return !isStaffUser()||staffPurchasePermissions().some(x=>x.edit&&(!name||String(x.supplierName).toUpperCase().replace(/[^A-Z0-9]/g,'')===String(name).toUpperCase().replace(/[^A-Z0-9]/g,'')));}
 function canAccessModule(moduleName) {
+  if(moduleName==='inventory'&&currentOolAccess()==='view')return true;
   if(moduleName === "administration") return norm(currentUser?.role) === "ADMIN";
   if (moduleName === "cheques") return ["ADMIN", "STAFF", "MTS"].includes(norm(currentUser?.role));
   if (moduleName === "maintenance") return ["ADMIN", "MTS"].includes(norm(currentUser?.role));
@@ -783,7 +785,8 @@ function toggleActiveSidebarGroup(group) {
 }
 
 function applySidebarSubnavVisibility() {
-  document.querySelector('[data-inventory-view="ool"]')?.classList.toggle("hidden", !["ADMIN","STAFF"].includes(norm(currentUser?.role)));
+  document.querySelectorAll('[data-inventory-view]').forEach(button=>{if(button.dataset.inventoryView!=='ool')button.classList.toggle('hidden',isPoOnlyUser());});
+  document.querySelector('[data-inventory-view="ool"]')?.classList.toggle("hidden", currentOolAccess()==='none');
   const activeGroup = activeSidebarGroup();
   [
     ["sales", "salesDeskBtn", "salesDeskSubnav"],
@@ -1292,6 +1295,7 @@ function setWorkflowSubnavActive(mode = "") {
 }
 
 async function showInventory(screen = "dashboard") {
+  if(isPoOnlyUser()&&currentOolAccess()==='view') screen='ool';
   if (!canAccessModule("inventory")) return showPurchaseOrders("list");
   activeView = "inventory";
   hideProjectManagementView();
@@ -1666,6 +1670,7 @@ function renderSettings() {
       </div>
       ${settingsUsersCard()}
       <section class="inventory-card settings-card staff-po-settings" id="staffPOAccessSettings"></section>
+      <section class="inventory-card settings-card settings-ool" id="oolListSettings"></section>
       ${window.chequeManagement?.settingsCard?.() || ''}
       ${settingsCostingCard()}
       ${settingsSalesTargetsCard()}
@@ -1673,6 +1678,7 @@ function renderSettings() {
   `;
   window.chequeManagement?.loadSettings?.();
   window.staffPOSettings?.mount(root.querySelector("#staffPOAccessSettings"));
+  window.oolSettings?.mount(root.querySelector("#oolListSettings"));
 }
 
 function settingsCostingCard() {
@@ -4322,7 +4328,7 @@ function refreshSalesProjectDirectEditor(modal) {
 function salesProjectRefreshDirectOolMatch(modal){
   const editor=modal._activeDirectEditor,box=editor?.querySelector('[data-edit-direct-ool-match]');if(!box)return;
   if(!modal._directOolLines){box.textContent='Finding matching OOL Purchase Orders…';return;}
-  const pos=new Set();for(const row of editor.querySelectorAll('[data-project-direct-edit-line]')){const model=norm(row.querySelector('[data-edit-direct-model]').value),sd=norm(row.querySelector('[data-edit-direct-sd]').value);if(model&&sd)for(const line of modal._directOolLines)if(norm(line.model)===model&&norm(line.sd)===sd&&line.poNo)pos.add(line.poNo);}
+  const pos=new Set();for(const row of editor.querySelectorAll('[data-project-direct-edit-line]')){const model=norm(row.querySelector('[data-edit-direct-model]').value),sd=sdReferenceKey(row.querySelector('[data-edit-direct-sd]').value);if(model&&sd)for(const line of modal._directOolLines)if(norm(line.model)===model&&sdReferenceKey(line.sd)===sd&&line.poNo)pos.add(line.poNo);}
   box.textContent=pos.size?'Matching OOL Purchase Order'+(pos.size>1?'s':'')+': '+[...pos].join(', '):'No matching OOL Purchase Order found.';
 }
 
@@ -13044,11 +13050,13 @@ function handleInventoryInput(event) {
   }
 }
 
+function sdReferenceKey(value){const text=String(value??'').trim().toUpperCase();return /^\d+$/.test(text)?text.replace(/^0+(?=\d)/,''):text;}
+
 function oolMatchDetailHtml(modelNo,sdDocument) {
   const normalize=value=>String(value||'').trim().toUpperCase();
-  const model=normalize(modelNo),sd=normalize(sdDocument),references=inventoryState?.oolRequestMatches;
-  const requests=Array.isArray(references)&&model&&sd?references.filter(x=>normalize(x.model)===model&&normalize(x.sd)===sd):[];
-  const oc=requests.length?[]:(inventoryState?.oolOrderMatches||[]).filter(x=>model&&sd&&normalize(x.model)===model&&normalize(x.sd)===sd);
+  const model=normalize(modelNo),sd=sdReferenceKey(sdDocument),references=inventoryState?.oolRequestMatches;
+  const requests=Array.isArray(references)&&model&&sd?references.filter(x=>normalize(x.model)===model&&sdReferenceKey(x.sd)===sd):[];
+  const oc=requests.length?[]:(inventoryState?.oolOrderMatches||[]).filter(x=>model&&sd&&normalize(x.model)===model&&sdReferenceKey(x.sd)===sd);
   const matches=requests.length?requests:oc,isOC=!requests.length&&oc.length>0;
   const qtyText=x=>Number.isFinite(x.remainingQty)?` · OOL Qty: ${x.remainingQty}`:'';
   const textFor=x=>`Match with ${isOC?'OC ':''}${x.sor||'OOL'}${x.poNo?' ('+x.poNo+')':''}${qtyText(x)}${x.sor?'':' — SOR not recorded'}`;

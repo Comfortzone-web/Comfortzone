@@ -350,3 +350,14 @@
 .rd-dialog .rd-upload a.rd-file-download[hidden]{display:none}
 
 .ool-note-with-legend{display:flex;align-items:center;justify-content:space-between;gap:8px 20px;flex-wrap:wrap}.ool-allocation-legend{display:inline-flex;align-items:center;gap:6px;margin-left:auto;white-space:nowrap;font-size:11px;line-height:1.4;color:#78879c;font-weight:400}.ool-allocation-legend[hidden]{display:none}.ool-allocation-legend i{display:inline-block;flex:none;width:11px;height:11px;border:1px solid #efd7b7;border-radius:2px;background:#fff1df}
+
+.rd-dialog .rd-editor-table-wrap{padding-right:61px;overflow:visible}.rd-dialog .rd-materials{min-width:850px}.rd-dialog .rd-materials th:nth-child(2){width:21%!important}.rd-dialog .rd-materials th:nth-child(4){width:14%!important}.rd-dialog .rd-materials th:nth-child(5){width:16%!important}.rd-dialog .rd-materials th:nth-child(6){width:12%!important}.rd-dialog .rd-materials th:nth-child(8){width:13%!important}
+.rd-price-cell{position:relative}.rd-price-actions{position:absolute;left:calc(100% + 5px);top:50%;transform:translateY(-50%);display:flex;gap:2px;white-space:nowrap}.rd-dialog .rd-materials .rd-price-actions button{padding:3px 4px;font-size:10px}.rd-dialog [data-unit-price]{background:#fff!important;color:#102344!important;cursor:text}.rd-dialog [data-unit-price].is-saving{color:#6e819b!important}.rd-dialog [data-unit-price].is-error{border-color:#dc3545!important}
+@media(max-width:1000px){.rd-dialog .rd-editor-table-wrap{overflow-x:auto;padding-bottom:4px}.rd-dialog .rd-materials{min-width:800px;margin-right:60px}}
+
+.rd-dialog .rd-loading-body{min-height:110px;color:#75869e;font-size:12px}
+
+/* Keep row actions inside the Record Delivery table. */
+.rd-dialog .rd-editor-table-wrap{padding-right:0;overflow-x:auto}.rd-dialog .rd-editor-table-wrap .rd-materials{margin-right:0;min-width:900px}
+.rd-dialog .rd-materials th:nth-child(2){width:20%!important}.rd-dialog .rd-materials th:nth-child(4){width:13%!important}.rd-dialog .rd-materials th:nth-child(5){width:16%!important}.rd-dialog .rd-materials th:nth-child(6){width:11%!important}.rd-dialog .rd-materials th:nth-child(7){width:10%!important}.rd-dialog .rd-materials th:nth-child(8){width:11%!important}.rd-dialog .rd-materials th:nth-child(9){width:7%!important}
+.rd-dialog .rd-row-actions-cell{white-space:nowrap;padding:4px}.rd-dialog .rd-price-actions{position:static;transform:none;display:flex;align-items:center;justify-content:center;gap:3px}.rd-dialog .rd-materials .rd-price-actions button{min-height:25px;padding:3px 5px;font-size:10px}.rd-dialog .rd-price-actions [data-rd-remove]{color:#cf2938}

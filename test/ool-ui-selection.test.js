@@ -13,7 +13,7 @@ test("OOL header checkbox selects and clears all filtered selectable rows includ
   const rows = Array.from({ length: 30 }, (_, index) => ({ id: `row-${index}`, available: index >= 28 ? 0 : 1, status: index === 28 ? "Awaiting OC" : "Order Confirmed" }));
   const selected = new Set();
   let renders = 0;
-  const context = { filtered: () => rows, selected, render: () => { renders += 1; } };
+  const context = { canEdit:()=>true, filtered: () => rows, selected, render: () => { renders += 1; } };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
   const checkbox = {};

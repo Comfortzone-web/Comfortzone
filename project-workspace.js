@@ -1,3 +1,4 @@
+const {sdReferenceKey:sdKey}=require('./sd-reference');
 const crypto = require('crypto');
 const key = value => String(value || '').trim().toLowerCase();
 function priceListItemForModel(model, pricesByModel) {
@@ -18,8 +19,8 @@ const received = order => order?.paymentTrackingVersion === 2
 function directOolCosts(project,ledger){
  const result=new Map(),materials=new Map((ledger?.lines||[]).map(line=>[line.id,line])),requests=new Map((ledger?.requests||[]).flatMap(request=>request.lines).map(line=>[line.id,line]));
  const add=(model,price,qty)=>{if(!Number.isFinite(price)||price<0||!(qty>0))return;const k=key(model),row=result.get(k)||{value:0,qty:0};row.value+=price*qty;row.qty+=qty;result.set(k,row);};
- for(const upload of project.directDeliveryUploads||[]){if(upload.verified===false)continue;const receipts=(ledger?.receipts||[]).filter(receipt=>receipt.sourceId===`direct:${project.id}:${upload.id}`);const allocated=new Set();for(const receipt of receipts)for(const allocation of receipt.allocations){const line=materials.get(allocation.lineId);if(!line)continue;allocated.add(key(line.model));add(line.model,(requests.get(allocation.requestLineId)?.priceCents??line.priceCents)/100,num(allocation.qty));}
-  for(const row of upload.lines||[]){const model=row.modelNo||row.model;if(allocated.has(key(model))||!key(row.sdDocument))continue;const matches=(ledger?.lines||[]).filter(line=>key(line.model)===key(model)&&key(line.sd)===key(row.sdDocument));const prices=new Set(matches.map(line=>line.priceCents).filter(Number.isFinite));if(prices.size===1)add(model,[...prices][0]/100,num(row.quantity??row.qty));}
+ for(const upload of project.directDeliveryUploads||[]){if(upload.verified===false)continue;const receipts=(ledger?.receipts||[]).filter(receipt=>receipt.sourceId===`direct:${project.id}:${upload.id}`);const allocated=new Set();for(const receipt of receipts)for(const allocation of receipt.allocations){const line=materials.get(allocation.lineId);if(!line)continue;allocated.add(key(line.model));const sourceRow=(upload.lines||[])[allocation.sourceIndex];const custom=sourceRow&&key(sourceRow.modelNo)===key(line.model)&&sdKey(sourceRow.sdDocument)===sdKey(line.sd)?sourceRow.unitPriceCents:null;add(line.model,(custom??requests.get(allocation.requestLineId)?.priceCents??line.priceCents)/100,num(allocation.qty));}
+  for(const row of upload.lines||[]){const model=row.modelNo||row.model;if(allocated.has(key(model))||!sdKey(row.sdDocument))continue;const matches=(ledger?.lines||[]).filter(line=>key(line.model)===key(model)&&sdKey(line.sd)===sdKey(row.sdDocument));const prices=new Set(matches.map(line=>line.priceCents).filter(Number.isFinite));if(row.unitPriceCents!=null)add(model,row.unitPriceCents/100,num(row.quantity??row.qty));else if(prices.size===1)add(model,[...prices][0]/100,num(row.quantity??row.qty));}
  }
  return new Map([...result].map(([model,row])=>[model,Math.round(row.value/row.qty*100)/100]));
 }

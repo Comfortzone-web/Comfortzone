@@ -1,3 +1,4 @@
+const {sdReferenceKey}=require('./sd-reference');
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -868,6 +869,8 @@ function publicSettings(settings, user) {
     company2: settings.company2,
     attachments: settings.attachments,
     purchaseSupplierAccess: (settings.users||[]).find(x=>x.id===user?.id)?.purchaseSupplierAccess||[],
+    oolAccess: require('./ool-access').oolAccess(user),
+    ool: {hideDeliveredWithoutPrice:settings.ool?.hideDeliveredWithoutPrice===true},
     salesTargets: settings.salesTargets || [],
     workflowSalesPeople: isAdmin(user) ? (settings.users || []).filter(item => isStaff(item) && item.active !== false).map(item => ({ id: item.id, name: item.name })) : [],
     users: isStaff(user) ? [] : (settings.users || []).map(({ passwordHash: _passwordHash, ...entry }) => entry)
@@ -930,7 +933,7 @@ async function sessionUser(req) {
     return null;
   }
   req.authSettings = settings;
-  return { id: user.id, name: user.name, role: user.role, email: user.email, purchaseSupplierAccess:user.purchaseSupplierAccess||[] };
+  return { id: user.id, name: user.name, role: user.role, email: user.email, purchaseSupplierAccess:user.purchaseSupplierAccess||[],oolAccess:require('./ool-access').oolAccess(user) };
 }
 
 function isAdmin(user) {
@@ -3367,8 +3370,8 @@ function syncSalesProjectDeliveryStatus(store, project, order = null, preferProj
 
 function normalizeSalesProjectDirectDeliveryUpload(item = {}) {
   const lines = Array.isArray(item.lines) ? item.lines.map(line => ({
-    recordedRowId:cleanCell(line.recordedRowId||''),
-    sdDocument: cleanCell(line.sdDocument || item.sdDocument || ""),
+    recordedRowId:cleanCell(line.recordedRowId||''),...(Number.isSafeInteger(line.unitPriceCents)&&line.unitPriceCents>=0?{unitPriceCents:line.unitPriceCents}:{}),
+    sdDocument: sdReferenceKey(line.sdDocument || item.sdDocument || ""),
     modelNo: cleanCell(line.modelNo || line.model || ""),
     quantity: Number(line.quantity || line.qty || line.finalQty || line.detectedQty || 0) || 0,
     status: cleanCell(line.status || "")
@@ -3956,6 +3959,7 @@ const chequeManagementApi = createChequeManagement({
 });
 
 const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readOol:async()=>{await oolApi.ready;return oolApi.read();},readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer,listProjects,computeInventory});
+const oolSettingsApi=require('./ool-access').createOolSettings({readSettings,writeSettings,readJson,send});
 const recordedDeliveriesApi=require('./recorded-deliveries').createRecordedDeliveries({ledger:()=>oolApi,readSales:readSalesCrm,writeSales:writeSalesCrm,salesView:salesCrmView,assigned:salesProjectAssignedTo,readInventory,writeInventory,readUpload,saveUpload,collect,parseMultipart,readJson,send,extract:extractProjectDirectDeliveryWithOpenAI});
 async function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -4001,6 +4005,7 @@ async function handleApi(req, res) {
   }
 
   if (!user) return sendAuthRequired(res);
+  if(url.pathname==='/api/settings/ool')return oolSettingsApi.route(req,res,user);
   if(url.pathname.startsWith('/api/recorded-deliveries'))return recordedDeliveriesApi.route(req,res,url,user);
   if(url.pathname.startsWith('/api/project-workspace/')) return projectWorkspaceApi.route(req,res,url,user);
 
@@ -4517,7 +4522,7 @@ async function handleApi(req, res) {
     const body = await readJson(req);
     const date = cleanCell(body.date || "");
     const deliveryNoteNo = cleanCell(body.deliveryNoteNo || "");
-    const lines = Array.isArray(body.lines) ? body.lines.map(line => ({ recordedRowId:cleanCell(line.recordedRowId||''),sdDocument: cleanCell(line.sdDocument || ""), modelNo: cleanCell(line.modelNo || ""), quantity: Number(line.quantity) })) : [];
+    const lines = Array.isArray(body.lines) ? body.lines.map(line => ({ recordedRowId:cleanCell(line.recordedRowId||''),...((upload.lines||[]).find(old=>line.recordedRowId?old.recordedRowId===line.recordedRowId:inventoryNorm(old.modelNo)===inventoryNorm(line.modelNo)&&sdReferenceKey(old.sdDocument)===sdReferenceKey(line.sdDocument))?.unitPriceCents!=null?{unitPriceCents:(upload.lines||[]).find(old=>line.recordedRowId?old.recordedRowId===line.recordedRowId:inventoryNorm(old.modelNo)===inventoryNorm(line.modelNo)&&sdReferenceKey(old.sdDocument)===sdReferenceKey(line.sdDocument)).unitPriceCents}:{}),sdDocument: sdReferenceKey(line.sdDocument || ""), modelNo: cleanCell(line.modelNo || ""), quantity: Number(line.quantity) })) : [];
     if (!date || !/^\d{2}\/\d{2}\/\d{4}$/.test(date) || !deliveryNoteNo || !lines.length || lines.some(line => !line.modelNo || !Number.isInteger(line.quantity) || line.quantity <= 0)) {
       return send(res, 400, { error: "Enter a valid date, delivery note number, and model quantities" });
     }
@@ -7990,8 +7995,8 @@ function firstRepeatedScannedModel(value) {
 function normalizeSupplierLine(line) {
   const detectedQty = Number(line.detectedQty ?? line.quantity ?? line.qty ?? 0) || 0;
   const finalQty = Number(line.finalQty ?? detectedQty) || 0;
-  return {recordedRowId:cleanCell(line.recordedRowId||''),
-    sdDocument: cleanCell(line.sdDocument || ""),
+  return {recordedRowId:cleanCell(line.recordedRowId||''),...(Number.isSafeInteger(line.unitPriceCents)&&line.unitPriceCents>=0?{unitPriceCents:line.unitPriceCents}:{}),
+    sdDocument: sdReferenceKey(line.sdDocument || ""),
     id: line.id || id(),
     modelNo: firstRepeatedScannedModel(line.modelNo || line.model || line.unitName || "").toUpperCase(),
     description: cleanCell(line.description || ""),
@@ -8022,7 +8027,7 @@ function combineSupplierLines(lines) {
   for (const raw of lines) {
     const line = normalizeSupplierLine(raw);
     if (!line.modelNo) continue;
-    const key = inventoryNorm(line.modelNo) + "|" + inventoryNorm(line.sdDocument);
+    const key = inventoryNorm(line.modelNo) + "|" + sdReferenceKey(line.sdDocument);
     if (!byModel.has(key)) byModel.set(key, line);
     else {
       const existing = byModel.get(key);
@@ -8492,8 +8497,8 @@ async function inventoryView(inventory) {
   let oolRequestMatches = null, oolOrderMatches = null;
   try {
     await oolApi.ready;const oolLedger=await oolApi.read(),ool=require('./ool'),lines=ool.balances(oolLedger).lines;
-    const withRemaining=refs=>refs.map(ref=>({...ref,remainingQty:lines.filter(l=>inventoryNorm(l.model)===inventoryNorm(ref.model)&&inventoryNorm(l.sd)===inventoryNorm(ref.sd)&&inventoryNorm(l.sor)===inventoryNorm(ref.sor)&&inventoryNorm(l.poNo)===inventoryNorm(ref.poNo)).reduce((sum,l)=>sum+l.remaining,0)}));
-    oolRequestMatches=ool.requestMatchReferences(oolLedger).map(ref=>({...ref,remainingQty:oolLedger.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(line=>['model','sd','sor','poNo'].every(name=>inventoryNorm(line[name])===inventoryNorm(ref[name]))).reduce((total,line)=>total+Math.max(0,line.qty-(line.cancelled||0)-oolLedger.receipts.flatMap(r=>r.allocations).filter(a=>a.requestLineId===line.id).reduce((sum,a)=>sum+a.qty,0)),0)}));oolOrderMatches=withRemaining(ool.orderMatchReferences(oolLedger));
+    const withRemaining=refs=>refs.map(ref=>({...ref,remainingQty:lines.filter(l=>inventoryNorm(l.model)===inventoryNorm(ref.model)&&sdReferenceKey(l.sd)===sdReferenceKey(ref.sd)&&inventoryNorm(l.sor)===inventoryNorm(ref.sor)&&inventoryNorm(l.poNo)===inventoryNorm(ref.poNo)).reduce((sum,l)=>sum+l.remaining,0)}));
+    oolRequestMatches=ool.requestMatchReferences(oolLedger).map(ref=>({...ref,remainingQty:oolLedger.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(line=>['model','sd','sor','poNo'].every(name=>(name==='sd'?sdReferenceKey(line[name])===sdReferenceKey(ref[name]):inventoryNorm(line[name])===inventoryNorm(ref[name])))).reduce((total,line)=>total+Math.max(0,line.qty-(line.cancelled||0)-oolLedger.receipts.flatMap(r=>r.allocations).filter(a=>a.requestLineId===line.id).reduce((sum,a)=>sum+a.qty,0)),0)}));oolOrderMatches=withRemaining(ool.orderMatchReferences(oolLedger));
   }
   catch (error) { console.error('OOL match lookup unavailable:', error.message); }
   const salesStore = await readSalesCrm();
@@ -8551,7 +8556,7 @@ async function extractSupplierDnWithOpenAI(filePart, uploadId, inventory = null)
   const modelListRule = stockModels
     ? `Known stock model numbers are: ${stockModels}. Compare every detected model against this list and output the exact known stock model spelling when it clearly matches.`
     : "";
-  const content = [{ type: "input_text", text: `Extract supplier delivery note data for AC unit stock only. Return JSON with supplierDnNo, projectName, supplierName, lines [{modelNo, description, detectedQty, sdDocument, finalQty, status}]. Extract SD Document (Sales Order number) for each row; repeat header SD when common. Read one item per printed item row and take its quantity from the Quantity column once. A product cell may print the exact same model number twice (for example FDMRN30AVKU on two lines, optionally with a batch label); use only the first model number in modelNo and do not create a second item or double its quantity. Separate printed item rows must retain their own quantities; combine only actual separate rows sharing both model and SD. supplierName is the company issuing the delivery note, not the recipient or project name; use an empty string when unclear. No prices. ${modelListRule} Be extra careful with Daikin model letter order: FXAQ is a valid family and must not be transposed as FXQA. If a model is unclear, keep the closest text you can read and mark it for review instead of inventing a model.` }];
+  const content = [{ type: "input_text", text: `Extract supplier delivery note data for AC unit stock only. Return JSON with supplierDnNo, projectName, supplierName, lines [{modelNo, description, detectedQty, sdDocument, finalQty, status}]. Extract SD Document (Sales Order number) for each row; repeat header SD when common. Sales order is the SD Document: read only the order number before any separator/item number, and remove leading zeros from numeric SD values (0327879000 becomes 327879000). Read one item per printed item row and take its quantity from the Quantity column once. A product cell may print the exact same model number twice (for example FDMRN30AVKU on two lines, optionally with a batch label); use only the first model number in modelNo and do not create a second item or double its quantity. Separate printed item rows must retain their own quantities; combine only actual separate rows sharing both model and SD. supplierName is the company issuing the delivery note, not the recipient or project name; use an empty string when unclear. No prices. ${modelListRule} Be extra careful with Daikin model letter order: FXAQ is a valid family and must not be transposed as FXQA. If a model is unclear, keep the closest text you can read and mark it for review instead of inventing a model.` }];
   if (mime.includes("pdf")) content.push({ type: "input_file", filename: filePart.filename, file_data: `data:${mime};base64,${base64}` });
   else if (mime.startsWith("image/")) content.push({ type: "input_image", image_url: `data:${mime};base64,${base64}` });
   else return { supplierDnNo: "", projectName: "", lines: [], message: "Unsupported file type for OCR. Add rows manually." };
@@ -9163,7 +9168,7 @@ async function extractProjectDirectDeliveryWithOpenAI(filePart) {
   const base64 = filePart.body.toString("base64");
   const content = [{
     type: "input_text",
-    text: "Extract outbound delivery note item details for an HVAC project. Return JSON only. Identify deliveryNoteNo, date if present, and lines [{modelNo, sdDocument, quantity, status}]. Extract SD Document / sales order number per line; repeat header SD where common. Read one item per printed item row and its quantity from the Quantity column once. A product cell may print the same model number twice on separate lines, sometimes with a batch label; use only its first occurrence in modelNo, and do not create a second item or double the quantity. Separate printed item rows must retain their own quantities. Model number must be the exact equipment model/code when visible. If quantity is unclear, use quantity 0 and status 'Needs Review'. If model is unclear, leave modelNo blank and status 'Needs Review'. Do not extract prices."
+    text: "Extract outbound delivery note item details for an HVAC project. Return JSON only. Identify deliveryNoteNo, date if present, and lines [{modelNo, sdDocument, quantity, status}]. Extract SD Document / sales order number per line; repeat header SD where common. Sales order is the SD Document: read only the order number before any separator/item number, and remove leading zeros from numeric SD values (0327879000 becomes 327879000). Read one item per printed item row and its quantity from the Quantity column once. A product cell may print the same model number twice on separate lines, sometimes with a batch label; use only its first occurrence in modelNo, and do not create a second item or double the quantity. Separate printed item rows must retain their own quantities. Model number must be the exact equipment model/code when visible. If quantity is unclear, use quantity 0 and status 'Needs Review'. If model is unclear, leave modelNo blank and status 'Needs Review'. Do not extract prices."
   }];
   if (mime.includes("pdf")) content.push({ type: "input_file", filename: filePart.filename, file_data: `data:${mime};base64,${base64}` });
   else if (mime.startsWith("image/")) content.push({ type: "input_image", image_url: `data:${mime};base64,${base64}` });
