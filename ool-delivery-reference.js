@@ -1,0 +1,19 @@
+const {randomUUID}=require('crypto');
+const key=v=>String(v??'').trim().toUpperCase();
+const header=v=>key(v).replace(/[^A-Z0-9]/g,'');
+function readReference(rows){
+ const start=rows.findIndex(row=>row.some(v=>header(v)==='DELIVERYCONFIRMED'));if(start<0)throw Error('Delivery confirmed column not found');const headers=rows[start].map(header),get=(row,name)=>row[headers.indexOf(name)];const result=[];
+ for(const row of rows.slice(start+1)){const raw=get(row,'DELIVERYCONFIRMED');if(raw==null||String(raw).trim()==='')continue;const quantity=Number(raw);if(!Number.isSafeInteger(quantity)||quantity<0)throw Error('Delivery confirmed quantities must be non-negative whole numbers');if(!quantity)continue;result.push({poNo:get(row,'CUSTOMERREFERENCE'),sd:get(row,'SDDOCUMENT'),sor:get(row,'ORDER'),model:get(row,'MODEL'),supplierItem:get(row,'ITEMSD'),quantity});}
+ if(!result.length)throw Error('No delivery confirmed quantities found');return result;
+}
+function planReference(s,rows,balances){const view=balances(s),seen=new Set();return rows.map(row=>{
+ const matches=view.lines.filter(line=>['poNo','sd','sor','model','supplierItem'].every(name=>key(line[name])===key(row[name])));if(matches.length!==1)throw Error('Missing or ambiguous material: '+row.poNo+' / '+row.model);const line=matches[0];if(seen.has(line.id))throw Error('Repeated material in reference file');seen.add(line.id);const quantity=Number(row.quantity);if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>(line.openingDeliveredQty||0))throw Error('Insufficient recorded delivered quantity: '+line.poNo+' / '+line.model);return {id:line.id,poNo:line.poNo,model:line.model,quantity,beforeDelivered:line.received,afterDelivered:line.received-quantity,beforeAvailable:line.available,afterAvailable:line.available+quantity};
+ });}
+function applyReference(s,b,user,balances){if(!/^[a-f0-9]{64}$/.test(b.hash||''))throw Error('Invalid reference identity');const identity='local-reference-delivery-confirmation:'+b.hash;if(s.requests.some(r=>r.sourceIdentity===identity))throw Error('This delivery reference has already been applied');if(!Array.isArray(b.rows)||!b.rows.length)throw Error('Reference rows required');const plan=planReference(s,b.rows,balances),groups=new Map(),date=b.date;if(!/^\d{4}-\d{2}-\d{2}$/.test(date||''))throw Error('Confirmation date required');const at=new Date().toISOString();
+ for(const item of plan){const line=s.lines.find(line=>line.id===item.id);if(!groups.has(line.poNo))groups.set(line.poNo,[]);groups.get(line.poNo).push({...line,quantity:item.quantity});}
+ // Keep the complete previous material baseline in the audit for rollback.
+ s.audit.push({id:randomUUID(),action:'Delivery reclassification backup',sourceIdentity:identity,at,userId:user.id,lines:plan.map(item=>({...s.lines.find(line=>line.id===item.id)}))});
+ for(const [po,items] of groups){const lines=items.map(item=>{const line=s.lines.find(line=>line.id===item.id);line.openingDeliveredQty-=item.quantity;line.snapshotDeliveredQty=line.openingDeliveredQty;line.snapshotAvailableQty=line.orderQty-line.openingDeliveredQty;return {id:randomUUID(),lineId:line.id,qty:item.quantity,confirmed:item.quantity,cancelled:0,priceCents:line.priceCents,sd:line.sd,sor:line.sor,poNo:line.poNo,model:line.model,project:line.project||'',location:'',contact:'',date};});s.requests.unshift({id:randomUUID(),token:identity+':'+po,sourceIdentity:identity,sourceFilename:String(b.filename||''),balanceBasis:'order-minus-delivered',date:at,userId:user.id,userName:user.name,email:'',lines,confirmationDate:date,history:[{type:'Request created from reference workbook',date:at,userId:user.id},{type:'Confirmation',date:at,userId:user.id,lines:lines.map(line=>({id:line.id,confirmed:line.confirmed}))}]});}
+ balances(s);return plan;
+}
+module.exports={readReference,planReference,applyReference};

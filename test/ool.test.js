@@ -295,3 +295,8 @@ test('Edit OC saves SOR corrections and totals without adding confirmed quantity
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ool-edit-oc-'));const ledger=createOol({dataDir:dir,readPO:async()=>({orders:[]}),readJson:async r=>r.body,send:(res,status,data)=>{res.status=status;res.data=data;}});await ledger.ready;
  try{const line=(await ledger.read()).lines.find(l=>l.confirmedQty>0);const before=line.confirmedQty;const res={};await ledger.route({method:'POST',body:{revision:(await ledger.read()).revision,lines:[{id:line.id,date:'2026-12-04',confirmedQty:before,sd:line.sd,sor:'5S-UPDATED',price:line.priceCents/100}]}},res,{pathname:'/api/ool/edit-oc'},admin);assert.equal(res.status,200);const saved=(await ledger.read()).lines.find(l=>l.id===line.id);assert.equal(saved.sor,'5S-UPDATED');assert.equal(saved.confirmedQty,before);assert.equal(saved.ocDate,'2026-12-04');}finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('reclassified delivery confirmations retain order-minus-delivered availability without permitting duplicate requests',()=>{
+ const s={lines:[{id:'line',orderQty:5,confirmedQty:5,openingDeliveredQty:1,priceCents:100}],requests:[{balanceBasis:'order-minus-delivered',lines:[{id:'request-line',lineId:'line',qty:2,confirmed:2,cancelled:0}]}],receipts:[]};
+ let view=balances(s);assert.equal(view.lines[0].received,1);assert.equal(view.lines[0].deliveryConfirmed,2);assert.equal(view.lines[0].available,4);assert.equal(view.lines[0].requestable,2);
+ s.receipts.push({allocations:[{lineId:'line',requestLineId:'request-line',qty:1}]});view=balances(s);assert.equal(view.lines[0].received,2);assert.equal(view.lines[0].deliveryConfirmed,1);assert.equal(view.lines[0].available,3);assert.equal(view.lines[0].requestable,2);
+});

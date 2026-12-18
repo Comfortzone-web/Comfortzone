@@ -2458,7 +2458,7 @@ function xlsxTableRows(buffer, sheetPath = "xl/worksheets/sheet1.xml", providedE
 
 function oolWorkbookRows(buffer){
   const entries=xlsxZipEntries(buffer),names=[...entries.keys()].filter(name=>/^xl\/worksheets\/sheet\d+\.xml$/.test(name));
-  for(const name of names){const rows=xlsxTableRows(buffer,name,entries);if(require('./ool-supplier-snapshot').snapshotHeader(rows)>=0)return rows;}
+  for(const name of names){const rows=xlsxTableRows(buffer,name,entries);if(require('./ool-supplier-snapshot').snapshotHeader(rows)>=0||rows.some(row=>row.some(value=>String(value||'').toLowerCase().replace(/[^a-z]/g,'')==='deliveryconfirmed')))return rows;}
   return xlsxTableRows(buffer,'xl/worksheets/sheet1.xml',entries);
 }
 
