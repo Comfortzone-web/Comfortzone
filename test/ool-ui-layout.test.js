@@ -20,7 +20,7 @@ test("OOL List keeps long project, model and PO values in allocated columns", ()
     badge: value => `<span>${value}</span>`
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(start, end), context);
+  vm.runInContext(source.slice(source.indexOf("function sdLink("), source.indexOf("function filtered(){"))+source.slice(start, end), context);
   const project = "A very long project name that should never overlap the model column";
   const model = "A-VERY-LONG-MODEL-NUMBER-123456789";
   const html = context.listTableHTML([{
@@ -29,6 +29,8 @@ test("OOL List keeps long project, model and PO values in allocated columns", ()
     priceCents: 12000, amountCents: 12000, status: "Order Confirmed"
   }]);
 
+  assert.ok(html.includes('data-recorded-sd="SD-1"'));
+  assert.ok(!source.includes('data-tab="recorded"'));
   const widths = [...html.matchAll(/<col style="width:(\d+)%">/g)].map(match => Number(match[1]));
   assert.equal(widths.length, 12);
   assert.equal(widths.reduce((sum, width) => sum + width, 0), 100);

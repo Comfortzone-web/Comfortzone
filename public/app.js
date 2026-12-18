@@ -3574,7 +3574,7 @@ function salesProjectBoqTableHtml(project, boqRows) {
 
 function salesProjectDeliveryHistoryHtml(notes, directUploads = []) {
   const noteRows = notes.flatMap(note => (note.lines || note.items || []).map(line => `<tr><td>${escapeHtml(formatSalesDateInput(note.date || ""))}</td><td>${escapeHtml(note.dnNo || note.no || "")}</td><td>${escapeHtml(line.modelNo || line.model || "")}</td><td>${escapeHtml(line.qtyGoingOut || line.qty || line.quantity || "")}</td></tr>`));
-  const directRows = directUploads.flatMap(upload => {
+  const directRows = directUploads.filter(upload=>upload.verified!==false).flatMap(upload => {
     const lines = upload.lines?.length ? upload.lines : [{}];
     return lines.map(line => `<tr><td>${escapeHtml(formatSalesDateInput(upload.date || upload.uploadedAt || ""))}</td><td>${escapeHtml(upload.deliveryNoteNo || upload.originalName || "Direct Delivery")}</td><td>${escapeHtml(line.modelNo || line.model || "-")}</td><td>${escapeHtml(line.modelNo || line.model ? String(line.quantity ?? line.qty ?? 0) : "-")}</td></tr>`);
   });
@@ -3749,7 +3749,7 @@ function salesProjectDirectDeliverySection(project = {}) {
         <strong>Upload Delivery Note</strong>
         <small>Drag & drop PDF, JPG, or PNG here, or click to upload.</small>
       </label>
-      <div class="sales-project-direct-detected">
+      <div class="sales-project-direct-detected" data-project-direct-review hidden>
         <h4>Detected Items</h4>
         <table class="sales-project-direct-table sales-project-direct-detected-table"><colgroup><col style="width:24%"><col style="width:9%"><col style="width:17%"><col style="width:45%"><col style="width:5%"></colgroup>
           <thead><tr><th>Detected Model</th><th>Quantity</th><th>SD Document</th><th>Status</th><th aria-label="Delete row"></th></tr></thead>
@@ -3767,10 +3767,15 @@ function salesProjectDirectDeliverySection(project = {}) {
         <table class="sales-project-direct-table">
           <thead><tr><th>Date</th><th>Delivery Note No.</th><th>Total Quantity</th><th>Actions</th></tr></thead>
           <tbody data-project-direct-uploaded-body>
-            ${salesProjectDirectUploadsHtml(uploads, project.id)}
+            ${salesProjectDirectUploadsHtml(uploads.filter(upload=>!upload.recordedDeliveryId||upload.verified===true), project.id)}
           </tbody>
         </table>
         <div class="sales-project-direct-editor" data-project-direct-editor hidden></div>
+      </div>
+      <div class="sales-project-delivery-recorder" ${uploads.some(upload=>upload.recordedDeliveryId&&upload.verified!==true)?'':'hidden'}>
+        <div class="sales-project-direct-uploaded-heading"><h4>Delivery Recorder</h4><small>Recorded notes awaiting project allocation</small></div>
+        <table class="sales-project-direct-table"><thead><tr><th>Date</th><th>Delivery Note No.</th><th>Quantity</th><th>Status</th><th>Action</th></tr></thead><tbody data-project-recorded-body>${salesProjectRecordedDeliveriesHtml(uploads,project.id)}</tbody></table>
+        <div class="sales-project-direct-editor" data-project-recorded-editor hidden></div>
       </div>
     </section>
   `;
@@ -3799,7 +3804,7 @@ function salesProjectDirectUploadsHtml(uploads = [], projectId = "") {
         <td class="sales-project-direct-menu-cell">
           <button type="button" class="sales-project-direct-menu-button" data-project-direct-menu="${escapeHtml(uploadId)}">...</button>
           <div class="sales-project-direct-menu" data-project-direct-menu-panel="${escapeHtml(uploadId)}">
-            ${norm(currentUser?.role) === "ADMIN" ? `<button type="button" data-edit-project-direct-upload="${escapeHtml(uploadId)}">Edit</button>` : ""}
+            ${norm(currentUser?.role) === "ADMIN" ? `<button type="button" data-edit-project-direct-upload="${escapeHtml(uploadId)}">${upload.verified===false?"Edit & Verify":"Edit"}</button>` : ""}
             <button type="button" data-download-project-direct="${escapeHtml(uploadId)}">Download File</button>
             <button type="button" class="danger" data-delete-project-direct-upload="${escapeHtml(uploadId)}">Delete</button>
           </div>
@@ -3807,6 +3812,10 @@ function salesProjectDirectUploadsHtml(uploads = [], projectId = "") {
       </tr>
     `;
   }).join("") || `<tr><td colspan="4" class="sales-project-direct-empty">No uploaded delivery notes yet.</td></tr>`;
+}
+
+function salesProjectRecordedDeliveriesHtml(uploads=[],projectId='') {
+  return uploads.filter(upload=>upload.recordedDeliveryId&&upload.verified!==true).map(upload=>`<tr><td>${escapeHtml(formatSalesDateInput(upload.date||upload.uploadedAt||''))}</td><td><a class="sales-project-recorded-note-link" href="/api/sales-crm/projects/${encodeURIComponent(projectId)}/direct-delivery/uploads/${encodeURIComponent(upload.uploadId||upload.id)}" data-download-project-direct="${escapeHtml(upload.uploadId||upload.id)}" download>${escapeHtml(upload.deliveryNoteNo||upload.originalName||'Delivery Note')}</a></td><td>${upload.totalQuantity||0}</td><td><span class="rd-status rd-unallocated">Not Allocated</span></td><td>${norm(currentUser?.role)==='ADMIN'?`<button type="button" class="sales-secondary" data-edit-project-direct-upload="${escapeHtml(upload.uploadId||upload.id)}">Allocate</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="sales-project-direct-empty">No pending recorded deliveries.</td></tr>';
 }
 
 function salesProjectDirectStatusClass(status = "") {
@@ -4127,13 +4136,14 @@ function openSalesProjectDrawer(itemId = "", draft = null) {
     }
     const downloadUpload = event.target.closest("[data-download-project-direct]");
     if (downloadUpload) {
+      event.preventDefault();
       modal.querySelectorAll("[data-project-direct-menu-panel]").forEach(panel => panel.classList.remove("open"));
       downloadSalesProjectDirectUpload(modal, project.id, downloadUpload.dataset.downloadProjectDirect);
       return;
     }
     const editUpload = event.target.closest("[data-edit-project-direct-upload]");
     if (editUpload && norm(currentUser?.role) === "ADMIN") openSalesProjectDirectEditor(modal, editUpload.dataset.editProjectDirectUpload);
-    if (event.target.closest("[data-cancel-project-direct-edit]")) modal.querySelector("[data-project-direct-editor]").hidden = true;
+    if (event.target.closest("[data-cancel-project-direct-edit]")) (modal._activeDirectEditor||modal.querySelector("[data-project-direct-editor]")).hidden = true;
     if (event.target.closest("[data-add-project-direct-line]")) { modal.querySelector("[data-project-direct-edit-lines]").insertAdjacentHTML("beforeend", salesProjectDirectEditLineHtml()); refreshSalesProjectDirectEditor(modal); }
     if (event.target.closest("[data-remove-project-direct-line]")) { event.target.closest("[data-project-direct-edit-line]")?.remove(); refreshSalesProjectDirectEditor(modal); }
     if (event.target.closest("[data-save-project-direct-edit]")) saveSalesProjectDirectEdit(modal, project);
@@ -4241,13 +4251,17 @@ async function uploadSalesProjectDirectDelivery(modal, project, file) {
 }
 
 function salesProjectRenderDirectDetected(modal) {
+  const review = modal.querySelector("[data-project-direct-review]");
+  if (review) review.hidden = !modal._directDeliveryPendingUpload;
   const body = modal.querySelector("[data-project-direct-detected-body]");
   if (body) body.innerHTML = salesProjectDirectDetectedRowsHtml(modal._directDeliveryDetected || []);
 }
 
 function salesProjectRenderDirectUploads(modal, project) {
   const body = modal.querySelector("[data-project-direct-uploaded-body]");
-  if (body) body.innerHTML = salesProjectDirectUploadsHtml(modal._directDeliveryUploads || [], project.id);
+  if (body) body.innerHTML = salesProjectDirectUploadsHtml((modal._directDeliveryUploads || []).filter(upload=>!upload.recordedDeliveryId||upload.verified===true), project.id);
+  const recorded=modal.querySelector('[data-project-recorded-body]');if(recorded)recorded.innerHTML=salesProjectRecordedDeliveriesHtml(modal._directDeliveryUploads||[],project.id);
+  const section=modal.querySelector('.sales-project-delivery-recorder');if(section)section.hidden=!(modal._directDeliveryUploads||[]).some(upload=>upload.recordedDeliveryId&&upload.verified!==true);
 }
 
 function salesProjectRenderDirectUploadZone(modal, upload = null) {
@@ -4289,7 +4303,7 @@ function salesProjectRefreshDirectDetectedStatuses(modal) {
 }
 
 function salesProjectDirectEditLineHtml(line = {}) {
-  return `<tr data-project-direct-edit-line><td><input data-edit-direct-model data-suggestion-list="salesProjectModelList" value="${escapeHtml(line.modelNo || "")}"></td><td><input data-edit-direct-sd value="${escapeHtml(line.sdDocument || "")}" placeholder="SD Document"></td><td><input data-edit-direct-qty type="number" min="0" step="1" value="${escapeHtml(line.quantity ?? "")}"></td><td><span data-edit-direct-status class="sales-project-direct-status">Needs Review</span></td><td><button type="button" class="sales-project-direct-remove" data-remove-project-direct-line>Remove</button></td></tr>`;
+  return `<tr data-project-direct-edit-line data-recorded-row-id="${escapeHtml(line.recordedRowId||'')}"><td><input data-edit-direct-model data-suggestion-list="salesProjectModelList" value="${escapeHtml(line.modelNo || "")}"></td><td><input data-edit-direct-sd value="${escapeHtml(line.sdDocument || "")}" placeholder="SD Document"></td><td><input data-edit-direct-qty type="number" min="0" step="1" value="${escapeHtml(line.quantity ?? "")}"></td><td class="sales-project-direct-edit-status-cell"><span data-edit-direct-status class="sales-project-direct-status">Needs Review</span><button type="button" class="sales-project-direct-row-remove" data-remove-project-direct-line aria-label="Delete material row" title="Delete row">&times;</button></td></tr>`;
 }
 
 function refreshSalesProjectDirectEditor(modal) {
@@ -4302,29 +4316,41 @@ function refreshSalesProjectDirectEditor(modal) {
     badge.textContent = status;
     badge.className = `sales-project-direct-status ${salesProjectDirectStatusClass(status)}`;
   });
+  salesProjectRefreshDirectOolMatch(modal);
+}
+
+function salesProjectRefreshDirectOolMatch(modal){
+  const editor=modal._activeDirectEditor,box=editor?.querySelector('[data-edit-direct-ool-match]');if(!box)return;
+  if(!modal._directOolLines){box.textContent='Finding matching OOL Purchase Orders…';return;}
+  const pos=new Set();for(const row of editor.querySelectorAll('[data-project-direct-edit-line]')){const model=norm(row.querySelector('[data-edit-direct-model]').value),sd=norm(row.querySelector('[data-edit-direct-sd]').value);if(model&&sd)for(const line of modal._directOolLines)if(norm(line.model)===model&&norm(line.sd)===sd&&line.poNo)pos.add(line.poNo);}
+  box.textContent=pos.size?'Matching OOL Purchase Order'+(pos.size>1?'s':'')+': '+[...pos].join(', '):'No matching OOL Purchase Order found.';
 }
 
 function openSalesProjectDirectEditor(modal, uploadId) {
   const upload = (modal._directDeliveryUploads || []).find(item => (item.uploadId || item.id) === uploadId);
   if (!upload) return;
-  const editor = modal.querySelector("[data-project-direct-editor]");
+  for(const old of modal.querySelectorAll('[data-project-direct-editor],[data-project-recorded-editor]')){old.hidden=true;old.innerHTML='';}
+  const editor=modal.querySelector(upload.recordedDeliveryId&&upload.verified!==true?'[data-project-recorded-editor]':'[data-project-direct-editor]');
+  modal._activeDirectEditor=editor;
   editor.dataset.editUploadId = uploadId;
-  editor.innerHTML = `<div class="sales-project-direct-editor-head"><h4>Edit Delivery Note</h4><button type="button" class="ghost-button" data-cancel-project-direct-edit>Cancel</button></div>
+  editor.innerHTML = `<div class="sales-project-direct-editor-head"><h4>${upload.verified===false?"Allocate Recorded Delivery":"Edit Delivery Note"}</h4><button type="button" class="ghost-button" data-cancel-project-direct-edit>Cancel</button></div>
     <div class="sales-project-direct-editor-fields"><label>Detected Date<input type="date" data-edit-direct-date value="${nativeDateValue(upload.date || upload.uploadedAt)}"></label><label>Delivery Note No.<input data-edit-direct-no value="${escapeHtml(upload.deliveryNoteNo || "")}"></label></div>
-    <table class="sales-project-direct-table"><thead><tr><th>Detected Model</th><th>SD Document</th><th>Quantity</th><th>Status</th><th>Action</th></tr></thead><tbody data-project-direct-edit-lines>${(upload.lines || []).map(salesProjectDirectEditLineHtml).join("")}</tbody></table>
-    <div class="sales-project-direct-actions"><button type="button" class="ghost-button" data-add-project-direct-line>Add Row</button><button type="button" class="sales-primary" data-save-project-direct-edit>Save Changes</button></div>`;
+    <div class="sales-project-direct-edit-wrap"><table class="sales-project-direct-table"><colgroup><col style="width:29%"><col style="width:26%"><col style="width:18%"><col style="width:27%"></colgroup><thead><tr><th>Detected Model</th><th>SD Document</th><th>Quantity</th><th>Status</th></tr></thead><tbody data-project-direct-edit-lines>${(upload.lines || []).map(salesProjectDirectEditLineHtml).join("")}</tbody></table></div><div class="sales-project-direct-ool-match" data-edit-direct-ool-match role="status"></div>
+    <div class="sales-project-direct-actions"><button type="button" class="ghost-button" data-add-project-direct-line>Add Row</button><button type="button" class="sales-primary" data-save-project-direct-edit>${upload.verified===false?"Verify & Update Delivery":"Save Changes"}</button></div>`;
   editor.hidden = false;
   refreshSalesProjectDirectEditor(modal);
+  api('/api/ool',{headers:{'X-OOL-View':'compact'}}).then(data=>{modal._directOolLines=data.lines||[];if(editor.isConnected)salesProjectRefreshDirectOolMatch(modal);}).catch(()=>{const box=editor.querySelector('[data-edit-direct-ool-match]');if(box)box.textContent='Matching OOL Purchase Orders could not load.';});
   editor.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 async function saveSalesProjectDirectEdit(modal, project) {
   if (norm(currentUser?.role) !== "ADMIN") return;
-  const editor = modal.querySelector("[data-project-direct-editor]");
+  const editor = modal._activeDirectEditor || modal.querySelector("[data-project-direct-editor]");
   const uploadId = editor?.dataset.editUploadId;
   const date = editor.querySelector("[data-edit-direct-date]")?.value;
   const deliveryNoteNo = editor.querySelector("[data-edit-direct-no]")?.value.trim();
   const lines = [...editor.querySelectorAll("[data-project-direct-edit-line]")].map(row => ({
+    recordedRowId:row.dataset.recordedRowId||'',
     sdDocument: row.querySelector("[data-edit-direct-sd]")?.value || "",
     modelNo: salesProjectModelNo(row.querySelector("[data-edit-direct-model]")?.value || ""),
     quantity: Number(row.querySelector("[data-edit-direct-qty]")?.value || 0)
@@ -4343,6 +4369,7 @@ async function saveSalesProjectDirectEdit(modal, project) {
       const delivered = target?.querySelector('[data-project-boq-field="deliveredQty"]');
       if (delivered) { delivered.dataset.recordedDeliveredQty = String(row.deliveredQty || 0); salesProjectUpdateBoqRow(target, false, saved); }
     });
+    window.dispatchEvent(new Event("recorded-deliveries-updated"));
     toast("Delivery note updated");
   } catch (error) { toast(error.message || "Could not update delivery note"); }
   finally { button.disabled = false; }
@@ -4431,7 +4458,7 @@ async function deleteSalesProjectDirectUpload(modal, project, uploadId) {
   const previousUploads = modal._directDeliveryUploads;
   const previousBoq = [...modal.querySelectorAll("[data-project-boq-row]")].map(row => row.querySelector('[data-project-boq-field="deliveredQty"]')?.dataset.recordedDeliveredQty || "0");
   const quantitiesByModel = new Map();
-  for (const line of upload.lines || []) {
+  for (const line of upload.verified===false?[]:upload.lines || []) {
     const model = norm(line.modelNo || line.model);
     if (!model) continue;
     quantitiesByModel.set(model, (quantitiesByModel.get(model) || 0) + Math.max(0, Number(line.quantity || 0)));

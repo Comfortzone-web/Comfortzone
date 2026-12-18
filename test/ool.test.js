@@ -310,3 +310,6 @@ test('Supplier DN and Direct Delivery prioritize request quantities and never si
  result=await ledger.autoAllocateDirectDelivery({id:'direct-project',directDeliveryUploads:[{id:'direct-priority',lines:[{modelNo:'PRIORITY',sdDocument:'SD-PRIORITY',quantity:2}]},{id:'direct-fallback',lines:[{modelNo:'FALLBACK',sdDocument:'SD-FALLBACK',quantity:2}]}]},admin);assert.equal(result.allocatedQty,2);assert.equal(result.reviewRequired,true);assert.ok(result.warnings.some(w=>w.includes('Order not in Delivery Request')));assert.equal(balances(await ledger.read()).lines.find(l=>l.id==='oc-only').received,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('pending recorded project delivery never allocates OOL before verification',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ool-pending-record-'));const ledger=createOol({dataDir:dir,readPO:async()=>({orders:[]})});await ledger.ready;try{const line=(await ledger.read()).lines[0],project={id:'p',directDeliveryUploads:[{id:'pending',verified:false,lines:[{modelNo:line.model,sdDocument:line.sd,quantity:1}]}]};const result=await ledger.autoAllocateDirectDelivery(project,admin);assert.equal(result.allocatedQty,0);assert.equal((await ledger.read()).receipts.length,0);}finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

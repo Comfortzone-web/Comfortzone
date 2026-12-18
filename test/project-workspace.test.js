@@ -311,3 +311,18 @@ test('bundle keeps other tabs available if costing fails or is restricted',async
  result=(await privateFixture.call('bundle',null,{id:'staff',role:'Staff'})).body;assert.equal(result.sections.costing,undefined);assert.match(result.errors.costing,/access/);assert.equal(JSON.stringify(result).includes('99999'),false);
  assert.equal((await privateFixture.call('bundle',null,{id:'denied',role:'Staff'})).status,404);
 });
+test('combined indoor/outdoor price-list entries split equally and direct OOL prices override retained costing',async()=>{
+ const f=fixture(),p=f.store().projects[0];p.boq=[{model:'FDMF24AVMK9',qty:1},{model:'RZF24AVMK9',qty:1}];f.costing().priceItems=[{model:'FDMF24AVMK9 - RZF24AVMK9',finalPrice:4000}];let r=await f.call('costing');assert.deepEqual(r.body.rows.map(row=>row.cost),[2000,2000]);
+ await f.call('costing',{rows:[{cost:2100,selling:2500},{cost:2200,selling:2600}]});
+ const project=f.store().projects[0];project.directDeliveryUploads=[{id:'u',lines:[{modelNo:'FDMF24AVMK9',sdDocument:'SD1',quantity:1},{modelNo:'RZF24AVMK9',sdDocument:'SD1',quantity:1}]}];
+ f.deps.readOol=async()=>({lines:[{id:'indoor',model:'FDMF24AVMK9',sd:'SD1',priceCents:150000},{id:'outdoor',model:'RZF24AVMK9',sd:'SD1',priceCents:240000},{id:'wrong',model:'FDMF24AVMK9',sd:'OTHER',priceCents:999999}],requests:[],receipts:[]});
+ r=await f.call('costing');assert.deepEqual(r.body.rows.map(row=>row.cost),[1500,2400]);assert.ok(r.body.rows.every(row=>row.costSource==='ool'));assert.equal(r.body.totalCost,3900);assert.deepEqual(r.body.rows.map(row=>row.selling),[2500,2600]);
+ r=await f.call('bundle');assert.equal(r.body.sections.costing.totalCost,3900);
+});
+test('direct OOL costing uses receipt allocation prices and avoids ambiguous SD prices',async()=>{
+ const f=fixture(),p=f.store().projects[0];p.directDeliveryUploads=[{id:'u',lines:[{modelNo:'MODEL',sdDocument:'SD',quantity:2}]}];f.deps.readOol=async()=>({lines:[{id:'a',model:'MODEL',sd:'SD',priceCents:15000},{id:'b',model:'MODEL',sd:'SD',priceCents:25000}],requests:[],receipts:[]});let r=await f.call('costing');assert.equal(r.body.rows[0].cost,100);assert.notEqual(r.body.rows[0].costSource,'ool');
+ f.deps.readOol=async()=>({lines:[{id:'a',model:'MODEL',sd:'SD',priceCents:99999}],requests:[{lines:[{id:'request',priceCents:15000}]}],receipts:[{sourceId:'direct:p:u',allocations:[{lineId:'a',requestLineId:'request',qty:2}]}]});r=await f.call('costing');assert.equal(r.body.rows[0].cost,150);assert.equal(r.body.rows[0].costSource,'ool');
+});
+test('pending recorded deliveries do not change BOQ totals or costing sources before verification',async()=>{
+ const f=fixture();f.store().projects[0].directDeliveryUploads=[{id:'pending',verified:false,lines:[{modelNo:'MODEL',sdDocument:'SD',quantity:2}]}];f.deps.readOol=async()=>({lines:[{id:'l',model:'MODEL',sd:'SD',priceCents:99900}],requests:[],receipts:[]});assert.equal((await f.call('costing')).body.rows[0].cost,100);assert.equal((await f.call('boq')).body.deliveries.filter(line=>line.direct).length,0);
+});

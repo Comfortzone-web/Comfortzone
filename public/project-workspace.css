@@ -442,3 +442,27 @@ body:has(#salesDeskView:not(.hidden)) .topbar.quotation-shell #viewActions img {
 .pw-workspace .pw-payments .pw-invoice-number:focus-visible { outline: 2px solid #8bb5ff; outline-offset: -2px; }
 
 .pw-refresh-error { display: flex; align-items: center; gap: 8px; padding: 5px 8px; margin-bottom: 8px; border: 1px solid #f2dfb9; border-radius: 6px; color: #82622c; background: #fffaf0; font-size: 12px; }
+
+.pw-workspace td.pw-ool-cost,.pw-workspace td.pw-ool-cost input{background:#d8fdff}
+
+.pw-workspace{--pw-direct-tint:#d8fdff;--pw-direct-color:#7df9ff}
+.pw-card h3.pw-boq-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center}
+.pw-boq-title{display:inline-flex;align-items:center;gap:6px}
+.pw-color-legend{display:inline-flex;align-items:center;justify-self:center;gap:6px;color:#61758e;font-size:10px;font-weight:400;white-space:nowrap;line-height:1.4}
+.pw-color-legend i{display:inline-block;width:11px;height:11px;flex:0 0 11px;background:var(--pw-direct-tint);border:1px solid #9debf0;border-radius:2px}
+.pw-workspace .pw-boq-card tbody tr td.pw-direct-delivery,.pw-workspace .pw-direct-history td,.pw-workspace td.pw-ool-cost,.pw-workspace td.pw-ool-cost input{background:var(--pw-direct-tint)}
+.pw-costing-note{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:9px}
+.pw-costing-note p.pw-muted{margin:0}.pw-costing-note .pw-color-legend{margin-left:auto}
+@media(max-width:700px){.pw-card h3.pw-boq-heading{grid-template-columns:1fr auto}.pw-boq-heading .pw-color-legend{grid-column:1/-1;grid-row:2}.pw-costing-note{flex-wrap:wrap}}
+
+.pw-card h3.pw-boq-heading{grid-template-columns:auto auto minmax(0,1fr);column-gap:20px}
+.pw-boq-heading .pw-right{justify-self:end}
+.pw-boq-legends{display:flex;flex-direction:column;align-items:flex-start;justify-self:start;gap:3px}
+.pw-boq-legends .pw-color-legend{justify-content:flex-start;justify-self:start;font-size:10px;line-height:1.25}
+.pw-boq-legends .pw-partial-swatch{background:linear-gradient(to bottom right,#fff 0%,#fff 49.5%,var(--pw-direct-tint) 50%,var(--pw-direct-tint) 100%)}
+.pw-workspace .pw-boq-card tbody tr td.pw-partial-direct-delivery{background-image:linear-gradient(to bottom right,transparent 0%,transparent 49.5%,var(--pw-direct-tint) 50%,var(--pw-direct-tint) 100%)}
+@media(max-width:700px){.pw-card h3.pw-boq-heading{grid-template-columns:auto minmax(0,1fr);gap:8px 12px}.pw-boq-legends{grid-column:2;grid-row:1}.pw-boq-heading .pw-right{grid-column:1/-1;grid-row:2}.pw-boq-legends .pw-color-legend{grid-column:auto;grid-row:auto}}
+
+.pw-boq-menu{position:relative;font-weight:400}.pw-boq-menu summary{display:flex;align-items:center;justify-content:center;list-style:none;cursor:pointer;width:30px;height:30px;border:1px solid #d5e1f3;border-radius:5px;background:#fff}.pw-boq-menu summary::-webkit-details-marker{display:none}.pw-boq-menu summary img{width:16px;height:16px}.pw-boq-menu>div{position:absolute;top:34px;right:0;z-index:12;display:grid;min-width:140px;padding:5px;border:1px solid #d5e1f3;border-radius:7px;box-shadow:0 5px 18px #1023441a;background:#fff}.pw-boq-menu>div button{justify-content:flex-start;border:0;width:100%;font-size:12px}.pw-boq-card [data-pw-new-boq] input{width:100%;min-width:0;height:28px;padding:4px 6px;font-size:12px;border:1px solid #d5e1f3;border-radius:4px;background:#fff}.pw-boq-new-actions{white-space:nowrap}.pw-boq-new-actions button{padding:3px 6px;min-height:25px;font-size:12px}
+
+.pw-boq-menu summary svg{display:block;width:16px;height:16px;flex-shrink:0}

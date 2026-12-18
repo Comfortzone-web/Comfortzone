@@ -3,6 +3,8 @@ const key = value => String(value || '').trim().toLowerCase();
 function priceListItemForModel(model, pricesByModel) {
   const exact = pricesByModel.get(key(model));
   if (exact) return exact;
+  const paired=[...pricesByModel.values()].filter(item=>{const parts=String(item.model||'').split(/\s+-\s+|\s*\/\s*|\s*\+\s*/).map(key);return parts.length===2&&parts.includes(key(model));});
+  if(paired.length===1){const item=paired[0];return {...item,finalPrice:Math.round(num(item.finalPrice??item.costPrice)*100/2)/100};}
   // FWW project models include configuration suffixes; price lists use the size and family.
   const normalized = String(model || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const family = /^FWW\d+(?:VF|VA|TF|TA)/.exec(normalized)?.[0];
@@ -13,6 +15,14 @@ const margin = (sale, cost) => sale > 0 ? (sale - cost) / sale * 100 : null;
 const received = order => order?.paymentTrackingVersion === 2
   ? num(order.legacyPaymentReceived) + (order.payments || []).filter(p => p.status === 'Received').reduce((s,p) => s + num(p.amount), 0)
   : num(order?.paymentReceived);
+function directOolCosts(project,ledger){
+ const result=new Map(),materials=new Map((ledger?.lines||[]).map(line=>[line.id,line])),requests=new Map((ledger?.requests||[]).flatMap(request=>request.lines).map(line=>[line.id,line]));
+ const add=(model,price,qty)=>{if(!Number.isFinite(price)||price<0||!(qty>0))return;const k=key(model),row=result.get(k)||{value:0,qty:0};row.value+=price*qty;row.qty+=qty;result.set(k,row);};
+ for(const upload of project.directDeliveryUploads||[]){if(upload.verified===false)continue;const receipts=(ledger?.receipts||[]).filter(receipt=>receipt.sourceId===`direct:${project.id}:${upload.id}`);const allocated=new Set();for(const receipt of receipts)for(const allocation of receipt.allocations){const line=materials.get(allocation.lineId);if(!line)continue;allocated.add(key(line.model));add(line.model,(requests.get(allocation.requestLineId)?.priceCents??line.priceCents)/100,num(allocation.qty));}
+  for(const row of upload.lines||[]){const model=row.modelNo||row.model;if(allocated.has(key(model))||!key(row.sdDocument))continue;const matches=(ledger?.lines||[]).filter(line=>key(line.model)===key(model)&&key(line.sd)===key(row.sdDocument));const prices=new Set(matches.map(line=>line.priceCents).filter(Number.isFinite));if(prices.size===1)add(model,[...prices][0]/100,num(row.quantity??row.qty));}
+ }
+ return new Map([...result].map(([model,row])=>[model,Math.round(row.value/row.qty*100)/100]));
+}
 const quotationNet = quote => Math.max(0,(quote.manualSubtotal!=null&&String(quote.manualSubtotal).trim()!==''?num(quote.manualSubtotal):(quote.items||[]).reduce((sum,item)=>sum+num(item.qty)*num(item.unitPrice),0))-num(quote.discount));
 const invoiceStatus = invoice => invoice.status || (invoice.paymentConfirmed === false ? 'Pending' : 'Received');
 const invoiceReceipts = invoices => (invoices || []).filter(i=>invoiceStatus(i)==='Received').reduce((sum,i)=>sum+num(i.totalAmount??i.amount),0);
@@ -85,16 +95,17 @@ function createProjectWorkspace(d) {
     if(part==='costing'&&costingRestricted)return d.send(res,403,{error:'You do not have access to the linked costing sheet'});
     const firstByModel=items=>{const map=new Map();for(const item of items||[])if(!map.has(key(item.model)))map.set(key(item.model),item);return map;};
     const savedByModel=firstByModel(sheet?.rows),draftByModel=firstByModel(w.costingDraft?.rows),priceByModel=firstByModel(costing?.priceItems);
+    const oolCosts=project.directDeliveryUploads?.length&&d.readOol&&['bundle','costing','overview'].includes(part)?directOolCosts(project,await d.readOol()):new Map();
     const rows = (project.boq || []).map((b,index) => {
       const model = b.model || b.modelNo || '', saved = savedByModel.get(key(model));
       const draft = draftByModel.get(key(model));
       const price = priceListItemForModel(model, priceByModel);
       const q = quote?.items?.find(i => key(i.model || i.modelNo) === key(model) || key(i.description) === key(model) || key(i.description).startsWith(key(model)+' -'));
       const priceCost = price ? num(price.finalPrice ?? price.costPrice) : null;
-      const cost = draft?.cost != null ? num(draft.cost)
+      const cost = oolCosts.has(key(model)) ? oolCosts.get(key(model)) : draft?.cost != null ? num(draft.cost)
         : draft && (draft.costCleared || saved) ? null
         : saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : priceCost;
-      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost,
+      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost,costSource:oolCosts.has(key(model))?'ool':'',
         selling: draft ? (draft.selling==null?null:num(draft.selling)) : saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
     });
     const totalCost = rows.some(r => r.cost == null) ? null : rows.reduce((s,r) => s+r.qty*r.cost,0);
@@ -110,11 +121,11 @@ function createProjectWorkspace(d) {
     const stockByModel=inventory&&['boq','overview','bundle'].includes(part)&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
     const deliveries = notes.flatMap(n => (n.lines || []).map(l => ({date:n.date,dnNo:n.dnNo,id:n.id,model:l.modelNo,qty:num(l.qtyGoingOut)})));
-    for (const u of project.directDeliveryUploads || []) for (const l of u.lines || []) deliveries.push({date:u.date || u.uploadedAt,dnNo:u.deliveryNoteNo || u.originalName,model:l.modelNo,qty:num(l.quantity ?? l.qty),direct:true,id:u.id});
+    for (const u of (project.directDeliveryUploads || []).filter(upload=>upload.verified!==false)) for (const l of u.lines || []) deliveries.push({date:u.date || u.uploadedAt,dnNo:u.deliveryNoteNo || u.originalName,model:l.modelNo,qty:num(l.quantity ?? l.qty),direct:true,id:u.id});
     const boq = (project.boq || []).map(b => {
       const model = b.model || b.modelNo, outbound = deliveries.filter(l => key(l.model) === key(model)).reduce((s,l) => s+l.qty,0);
       const returned = (inventory?.returnDeliveryNotes || []).filter(r => r.status === 'Confirmed' && notes.some(n=>n.id===r.deliveryNoteId)).flatMap(r=>r.lines||[]).filter(l=>key(l.modelNo)===key(model)).reduce((s,l)=>s+num(l.qty),0);
-      return {model,stock:Math.max(0,num(stockByModel[String(model||'').toUpperCase().replace(/[\s_\-]/g,'')]?.qty)),qty:num(b.qty ?? b.quantity),delivered:Math.max(0,Math.max(num(b.deliveredQty),outbound)-returned)};
+      return {model,directQty:deliveries.filter(line=>line.direct&&key(line.model)===key(model)).reduce((total,line)=>total+line.qty,0),stock:Math.max(0,num(stockByModel[String(model||'').toUpperCase().replace(/[\s_\-]/g,'')]?.qty)),qty:num(b.qty ?? b.quantity),delivered:Math.max(0,Math.max(num(b.deliveredQty),outbound)-returned)};
     });
     const documents = [...(w.documents || [])];
     for (const n of notes) documents.push({id:'dn:'+n.id,name:n.dnNo+'.pdf',category:'Delivery Note',date:n.date,url:'/api/project-workspace/'+project.id+'/delivery/'+n.id,linked:true});
@@ -125,7 +136,7 @@ function createProjectWorkspace(d) {
     const docs = documents.filter(f=>!(w.hiddenDocuments||[]).includes(f.id)).map(f=>({...f,...w.documentOverrides?.[f.id]}));
     if(req.method==='GET'&&bundled){
       const sections={};
-      if(!bundleErrors.boq)sections.boq={rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))};
+      if(!bundleErrors.boq)sections.boq={editable,rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))};
       if(costingRestricted)bundleErrors.costing='You do not have access to the linked costing sheet';
       if(!bundleErrors.costing)sections.costing={rows,totalCost,totalSale,totalOverride:totalOverride??null,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable};
       if(!bundleErrors.order){
@@ -150,7 +161,7 @@ function createProjectWorkspace(d) {
       }
       if(part==='links') return d.send(res,200,{orders:visible.orderBook.filter(o=>(!o.projectNo||key(o.projectNo)===key(project.projectNo))&&key(o.customer)===key(project.customer)),sheets:sheets.filter(s=>key(s.customer)===key(project.customer)).map(s=>({id:s.id,title:s.title,customer:s.customer})),quotes:visible.quotations.filter(q=>key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)).map(q=>({id:q.id,no:q.no}))});
       if(part==='costing')return d.send(res,200,{rows,totalCost,totalSale,totalOverride:totalOverride??null,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable});
-      if(part==='boq')return d.send(res,200,{rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))});
+      if(part==='boq')return d.send(res,200,{editable,rows:boq,deliveries:deliveries.sort((a,b)=>String(b.date).localeCompare(String(a.date)))});
       if(part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:{quotations,selections},editable});}
       if(part==='documents')return d.send(res,200,{documents:docs});
       const {linkedOrderPayment,workspace,...safeProject}=visible.projects.find(p=>p.id===project.id);
@@ -177,7 +188,7 @@ function createProjectWorkspace(d) {
       } else if(part==='costing') {
         if(w.costingSheetId&&!sheet)return d.send(res,403,{error:'Costing access denied'});
         if(!Array.isArray(body.rows)||body.rows.length!==rows.length||body.rows.some((r,i)=>r.model!==undefined&&key(r.model)!==key(rows[i].model)||r.qty!==undefined&&Number(r.qty)!==rows[i].qty))return d.send(res,400,{error:'BOQ changed. Reload costing.'});
-        const next=rows.map((r,i)=>({...r,cost:body.rows[i].cost==null||body.rows[i].cost===''?null:Number(body.rows[i].cost),selling:body.rows[i].selling==null||body.rows[i].selling===''?null:Number(body.rows[i].selling)}));
+        const next=rows.map((r,i)=>({...r,cost:r.costSource==='ool'?r.cost:body.rows[i].cost==null||body.rows[i].cost===''?null:Number(body.rows[i].cost),selling:body.rows[i].selling==null||body.rows[i].selling===''?null:Number(body.rows[i].selling)}));
         if(next.some(r=>r.cost!=null&&(!Number.isFinite(r.cost)||r.cost<0)||r.selling!=null&&(!Number.isFinite(r.selling)||r.selling<0)))return d.send(res,400,{error:'Prices must be valid non-negative numbers'});
         if(w.quotationId)w.quotationSellingSourceId=w.quotationId;
         const hasTotal=body.totalSale!==null&&body.totalSale!==''&&body.totalSale!==undefined,total=hasTotal?Number(body.totalSale):null;

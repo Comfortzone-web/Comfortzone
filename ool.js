@@ -290,9 +290,10 @@ function createOol(ctx) {
   async function autoAllocateDirectDelivery(project,user){
     const result={allocatedQty:0,reviewRequired:false,reviewSourceIds:[],warnings:[]};
     await ready;
-    const prefix=`direct:${project.id}:`,activeIds=new Set((project.directDeliveryUploads||[]).map(u=>prefix+u.id));
+    const prefix=`direct:${project.id}:`,activeIds=new Set((project.directDeliveryUploads||[]).filter(u=>u.verified!==false).map(u=>prefix+u.id));
     await removeSources((await read()).receipts.filter(r=>r.sourceId.startsWith(prefix)&&!activeIds.has(r.sourceId)).map(r=>r.sourceId),user);
     for(const upload of project.directDeliveryUploads||[]){
+      if(upload.verified===false)continue;
       const dn={id:upload.id,status:'Confirmed',supplierDnNo:upload.deliveryNoteNo||upload.id,uploadedDate:upload.date||'',projectName:project.name||'',lines:upload.lines.map(l=>({modelNo:l.modelNo,sdDocument:l.sdDocument,finalQty:l.quantity}))};
       const applied=await autoAllocateSupplierDn(dn,user,`direct:${project.id}:`);result.allocatedQty+=applied.allocatedQty;result.warnings.push(...(applied.warnings||[]));
       if(applied.reviewRequired){result.reviewRequired=true;result.reviewSourceIds.push(`direct:${project.id}:${upload.id}`);}

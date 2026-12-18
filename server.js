@@ -3367,6 +3367,7 @@ function syncSalesProjectDeliveryStatus(store, project, order = null, preferProj
 
 function normalizeSalesProjectDirectDeliveryUpload(item = {}) {
   const lines = Array.isArray(item.lines) ? item.lines.map(line => ({
+    recordedRowId:cleanCell(line.recordedRowId||''),
     sdDocument: cleanCell(line.sdDocument || item.sdDocument || ""),
     modelNo: cleanCell(line.modelNo || line.model || ""),
     quantity: Number(line.quantity || line.qty || line.finalQty || line.detectedQty || 0) || 0,
@@ -3375,6 +3376,7 @@ function normalizeSalesProjectDirectDeliveryUpload(item = {}) {
   return {
     id: cleanCell(item.id || id()),
     uploadId: cleanCell(item.uploadId || item.id || ""),
+    ...(item.recordedDeliveryId?{recordedDeliveryId:cleanCell(item.recordedDeliveryId),verified:item.verified===true}:{}),
     originalName: cleanCell(item.originalName || item.fileName || ""),
     storedName: cleanCell(item.storedName || ""),
     mimeType: cleanCell(item.mimeType || ""),
@@ -3953,7 +3955,8 @@ const chequeManagementApi = createChequeManagement({
   readSettings, writeSettings, saveUpload: savePrivateChequeUpload, readUpload: readPrivateChequeUpload, deleteUpload: deletePrivateChequeUpload, send, readJson, collect, parseMultipart, callOpenAIJson
 });
 
-const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer,listProjects,computeInventory});
+const projectWorkspaceApi = require('./project-workspace').createProjectWorkspace({readOol:async()=>{await oolApi.ready;return oolApi.read();},readSalesCrm,writeSalesCrm,salesCrmView,salesProjectAssignedTo,staffOwns,readCostingSheets,writeCostingSheets,normalizeCostingSheet,readInventory,saveUpload,readUpload,send,readJson,collect,parseMultipart,deliveryNotePdfBuffer,listProjects,computeInventory});
+const recordedDeliveriesApi=require('./recorded-deliveries').createRecordedDeliveries({ledger:()=>oolApi,readSales:readSalesCrm,writeSales:writeSalesCrm,salesView:salesCrmView,assigned:salesProjectAssignedTo,readInventory,writeInventory,readUpload,saveUpload,collect,parseMultipart,readJson,send,extract:extractProjectDirectDeliveryWithOpenAI});
 async function handleApi(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if(url.pathname==='/api/administration/cron')return administrationApi.cron(req,res);
@@ -3998,6 +4001,7 @@ async function handleApi(req, res) {
   }
 
   if (!user) return sendAuthRequired(res);
+  if(url.pathname.startsWith('/api/recorded-deliveries'))return recordedDeliveriesApi.route(req,res,url,user);
   if(url.pathname.startsWith('/api/project-workspace/')) return projectWorkspaceApi.route(req,res,url,user);
 
   if(url.pathname==='/api/administration'||url.pathname.startsWith('/api/administration/'))return administrationApi.route(req,res,url,user);
@@ -4513,12 +4517,12 @@ async function handleApi(req, res) {
     const body = await readJson(req);
     const date = cleanCell(body.date || "");
     const deliveryNoteNo = cleanCell(body.deliveryNoteNo || "");
-    const lines = Array.isArray(body.lines) ? body.lines.map(line => ({ sdDocument: cleanCell(line.sdDocument || ""), modelNo: cleanCell(line.modelNo || ""), quantity: Number(line.quantity) })) : [];
+    const lines = Array.isArray(body.lines) ? body.lines.map(line => ({ recordedRowId:cleanCell(line.recordedRowId||''),sdDocument: cleanCell(line.sdDocument || ""), modelNo: cleanCell(line.modelNo || ""), quantity: Number(line.quantity) })) : [];
     if (!date || !/^\d{2}\/\d{2}\/\d{4}$/.test(date) || !deliveryNoteNo || !lines.length || lines.some(line => !line.modelNo || !Number.isInteger(line.quantity) || line.quantity <= 0)) {
       return send(res, 400, { error: "Enter a valid date, delivery note number, and model quantities" });
     }
     const delta = new Map();
-    for (const line of upload.lines || []) {
+    for (const line of upload.verified===false?[]:upload.lines || []) {
       const key = inventoryNorm(line.modelNo || line.model);
       delta.set(key, (delta.get(key) || 0) - Math.max(0, Number(line.quantity || 0)));
     }
@@ -4531,6 +4535,7 @@ async function handleApi(req, res) {
       row.deliveredQty = Math.max(0, Number(row.deliveredQty || 0) + (delta.get(key) || 0));
       row.pendingQty = Number(row.qty || 0) - row.deliveredQty;
     }
+    if(upload.recordedDeliveryId)upload.verified=true;
     upload.date = date;
     upload.deliveryNoteNo = deliveryNoteNo;
     upload.lines = lines.map(line => ({ ...line, status: (project.boq || []).some(row => inventoryNorm(row.model || row.modelNo) === inventoryNorm(line.modelNo)) ? "Matched" : "Not in BOQ" }));
@@ -4552,7 +4557,7 @@ async function handleApi(req, res) {
     const upload = (project.directDeliveryUploads || []).find(item => item.uploadId === uploadId || item.id === uploadId);
     if (upload) {
       const quantitiesByModel = new Map();
-      for (const line of upload.lines || []) {
+      for (const line of upload.verified===false?[]:upload.lines || []) {
         const model = inventoryNorm(line.modelNo || line.model);
         if (!model) continue;
         quantitiesByModel.set(model, (quantitiesByModel.get(model) || 0) + Math.max(0, Number(line.quantity || 0)));
@@ -5429,6 +5434,7 @@ async function handleApi(req, res) {
     if (!isAdmin(user) && (body.isManualAdjustment || existingDn?.isManualAdjustment || (body.lines || []).some(line => Number(line.finalQty || 0) < 0))) return sendForbidden(res);
     const supplierDn = {
       id: body.id || id(),
+      ...(existingDn?.recordedDeliveryId?{recordedDeliveryId:existingDn.recordedDeliveryId}:{}),
       uploadedDate: body.uploadedDate || todayISO(),
       supplierDnNo: body.supplierDnNo || "",
       projectName: body.projectName || "",
@@ -7984,7 +7990,7 @@ function firstRepeatedScannedModel(value) {
 function normalizeSupplierLine(line) {
   const detectedQty = Number(line.detectedQty ?? line.quantity ?? line.qty ?? 0) || 0;
   const finalQty = Number(line.finalQty ?? detectedQty) || 0;
-  return {
+  return {recordedRowId:cleanCell(line.recordedRowId||''),
     sdDocument: cleanCell(line.sdDocument || ""),
     id: line.id || id(),
     modelNo: firstRepeatedScannedModel(line.modelNo || line.model || line.unitName || "").toUpperCase(),
@@ -12289,7 +12295,7 @@ const maintenanceApi = createMaintenanceApi({
 async function oolReceiptSources() {
   const [inventory,sales]=await Promise.all([readInventory(),readSalesCrm()]);
   return [...inventory.supplierDns.filter(d=>d.status==='Confirmed').map(d=>({id:'supplier:'+d.id,label:d.supplierDnNo||d.id,dnNo:d.supplierDnNo||'',date:d.uploadedDate||'',downloadName:inventory.uploads.find(u=>u.id===d.uploadId)?.originalName||'',downloadUrl:d.uploadId&&inventory.uploads.some(u=>u.id===d.uploadId&&u.storedName)?'/api/ool/delivery-note?sourceId='+encodeURIComponent('supplier:'+d.id):'',kind:'Warehouse receipt',lines:d.lines.map(l=>({model:l.modelNo,sd:l.sdDocument||'',qty:Number(l.finalQty||0)}))})),
-    ...(sales.projects||[]).flatMap(p=>(p.directDeliveryUploads||[]).map(d=>({id:'direct:'+p.id+':'+d.id,label:(d.deliveryNoteNo||d.id)+' · '+p.name,dnNo:d.deliveryNoteNo||'',date:d.date||'',projectName:p.name||'',downloadName:d.originalName||'',downloadUrl:d.storedName?'/api/ool/delivery-note?sourceId='+encodeURIComponent('direct:'+p.id+':'+d.id):'',kind:'Direct project delivery',lines:d.lines.map(l=>({model:l.modelNo,sd:l.sdDocument||'',qty:Number(l.quantity||0)}))})))];
+    ...(sales.projects||[]).flatMap(p=>(p.directDeliveryUploads||[]).filter(d=>d.verified!==false).map(d=>({id:'direct:'+p.id+':'+d.id,label:(d.deliveryNoteNo||d.id)+' · '+p.name,dnNo:d.deliveryNoteNo||'',date:d.date||'',projectName:p.name||'',downloadName:d.originalName||'',downloadUrl:d.storedName?'/api/ool/delivery-note?sourceId='+encodeURIComponent('direct:'+p.id+':'+d.id):'',kind:'Direct project delivery',lines:d.lines.map(l=>({model:l.modelNo,sd:l.sdDocument||'',qty:Number(l.quantity||0)}))})))];
 }
 async function oolDownloadDeliveryNote(res,sourceId){
   const download=async(upload,scope)=>{const bytes=await readUpload(scope,upload.storedName);if(!bytes)return notFound(res);const filename=String(upload.originalName||'Delivery-note').replace(/["\r\n]/g,'');res.writeHead(200,{'Content-Type':upload.mimeType||'application/octet-stream','Content-Disposition':`attachment; filename="${filename}"`});return res.end(bytes);};
