@@ -13,6 +13,7 @@ test('Sales Person badge offers active Staff logins only to admins', () => {
   const end = source.indexOf('function workflowBindSalesPerson(', start);
   const ctx = { state: { ownerId: 'staff-1', salesPerson: 'Alice', details: {} },
     currentUser: { role: 'Admin', name: 'Admin User' },
+    canEditSpecialSection: () => ctx.currentUser.role === 'Admin',
     appSettings: { users: [
       { id: 'staff-1', name: 'Alice', role: 'Staff', active: true },
       { id: 'staff-2', name: 'Bob', role: 'Staff', active: false },
@@ -42,7 +43,7 @@ test('DX and VRV workflows belong to their authenticated creator', { timeout: 30
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(source, /const PORTS = \[5175, 5176, 5177, 8085\];/);
   fs.writeFileSync(path.join(temp, 'server.js'), source.replace('const PORTS = [5175, 5176, 5177, 8085];', `const PORTS = [${port}];`));
-  for (const file of ['project-progress.js', 'maintenance-api.js', 'maintenance-store.js', 'maintenance-billing.js'])
+  for (const file of fs.readdirSync(path.join(__dirname, '..')).filter(name => name.endsWith('.js') && name !== 'server.js'))
     fs.copyFileSync(path.join(__dirname, '..', file), path.join(temp, file));
   const server = spawn(process.execPath, ['server.js'], {
     cwd: temp, env: { ...process.env, SUPABASE_URL: '', SUPABASE_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe']

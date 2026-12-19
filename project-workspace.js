@@ -65,10 +65,13 @@ function createProjectWorkspace(d) {
   async function run(req,res,url,user) {
     const match = url.pathname.match(/^\/api\/project-workspace\/([^/]+)(?:\/(.*))?$/);
     if (!match) return;
-    const store = await d.readSalesCrm(), visible = await d.salesCrmView(store,user);
+    const part = match[2] || 'overview';
+    const inventoryNeeded = ['boq', 'bundle', 'overview', 'documents'].includes(part);
+    const [store, inventoryStore] = await Promise.all([d.readSalesCrm(), inventoryNeeded ? d.readInventory() : Promise.resolve(null)]);
+    const visible = await d.salesCrmView(store,user,inventoryStore || undefined);
     const project = store.projects.find(p => p.id === decodeURIComponent(match[1]));
     if (!project || !visible.projects.some(p => p.id === project.id) || !['admin','staff'].includes(key(user.role))) return d.send(res,404,{error:'Project not found'});
-    const part = match[2] || 'overview', w = project.workspace || {}, editable = key(user.role) === 'admin' || d.salesProjectAssignedTo(project,user);
+    const w = project.workspace || {}, editable = key(user.role) === 'admin' || d.salesProjectAssignedTo(project,user);
     const order = visible.orderBook.find(o => o.id === w.orderId || project.orderBookNo && key(o.orderNo) === key(project.orderBookNo) || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer));
     if(req.method==='GET'&&part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:{quotations,selections},editable});}
     if(req.method==='GET'&&part.startsWith('attachment/')){
@@ -83,10 +86,10 @@ function createProjectWorkspace(d) {
     const bundled=part==='bundle',bundleErrors={};
     let sharedCosting,sharedInventory,sharedReferences;
     if(bundled){
-      const results=await Promise.allSettled([d.readCostingSheets(),d.readInventory(),referenceOptions(project,visible,user,store)]);
+      const results=await Promise.allSettled([d.readCostingSheets(),referenceOptions(project,visible,user,store)]);
       if(results[0].status==='fulfilled')sharedCosting=results[0].value;else bundleErrors.costing='Costing could not load. Retry this section.';
-      if(results[1].status==='fulfilled')sharedInventory=results[1].value;else {bundleErrors.boq='BOQ could not load. Retry this section.';bundleErrors.documents='Documents could not load. Retry this section.';}
-      if(results[2].status==='fulfilled')sharedReferences=results[2].value;else bundleErrors.order='Payments could not load. Retry this section.';
+      sharedInventory=inventoryStore;
+      if(results[1].status==='fulfilled')sharedReferences=results[1].value;else bundleErrors.order='Payments could not load. Retry this section.';
     }
     const quote = visible.quotations.find(q=>q.id===w.quotationId) || visible.quotations.filter(q => q.salesProjectId === project.id).sort((a,b) => String(b.updatedAt || b.date).localeCompare(String(a.updatedAt || a.date)))[0];
     const costing = bundled?sharedCosting:['costing','overview','links'].includes(part) ? await d.readCostingSheets() : null;
@@ -118,7 +121,7 @@ function createProjectWorkspace(d) {
     const zeroTotal=hasSavedTotal?num(savedTotal)===0:hasSavedRowTotal&&rows.reduce((sum,r)=>sum+r.qty*r.selling,0)===0;
     const totalOverride=quote&&zeroTotal?quoteTotal:hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
-    const inventory = bundled?sharedInventory:['boq','overview','documents'].includes(part) ? await d.readInventory() : null;
+    const inventory = bundled?sharedInventory:['boq','overview','documents'].includes(part) ? inventoryStore : null;
     const stockByModel=inventory&&['boq','overview','bundle'].includes(part)&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
     const notes = inventory?.deliveryNotes.filter(n => ['Issued','Delivered'].includes(n.status) && (n.projectId === project.id || key(n.projectNo) && key(n.projectNo) === key(project.projectNo) || key(n.projectName) === key(project.name) && key(n.customerName) === key(project.customer))) || [];
     const deliveries = notes.flatMap(n => (n.lines || []).map(l => ({date:n.date,dnNo:n.dnNo,id:n.id,model:l.modelNo,qty:num(l.qtyGoingOut)})));

@@ -43,7 +43,7 @@ test('VRV saves are serialized and an earlier response does not replace later lo
   };
   const context = vm.createContext({
     state, projectTouched: true, projectPersisted: true,
-    workflowSaveChain: Promise.resolve(), workflowProjectCache: new Map(),
+    workflowSaveChain: Promise.resolve(), workflowSaveInFlight: 0, workflowProjectCache: new Map(),
     isDxWorkflow: () => false, workflowMode: () => 'vrv', workflowAutosaveReady: () => true,
     api: async (_url, options) => {
       const body = JSON.parse(options.body);

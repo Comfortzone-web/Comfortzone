@@ -8,6 +8,7 @@ const { spawnSync } = require("child_process");
 const { calculateProjectProgress } = require("./project-progress");
 const { createMaintenanceApi } = require("./maintenance-api");
 const { createChequeManagement } = require("./cheque-management");
+const { SECTIONS: SPECIAL_ACCESS_SECTIONS, normalizeSpecialAccess, delegatedRequest } = require('./special-access');
 const {normalizeIdentityReading}=require('./administration-identity');
 const dxQuotationLocks = new Map();
 async function lockDxQuotation(workflowId) {
@@ -391,11 +392,11 @@ function normalizeSettings(parsed = {}) {
     ...parsed,
     company: { ...fallback.company, ...(parsed.company || {}) },
     company2: { ...fallback.company2, ...(parsed.company2 || {}) },
-    users: (Array.isArray(parsed.users) && parsed.users.length ? parsed.users : fallback.users).map(user =>
-      String(user.role || "").toLowerCase().replace(/\s+/g, "") === "poonly"
-        ? { ...user, role: "MTS" }
-        : user
-    ),
+    users: (Array.isArray(parsed.users) && parsed.users.length ? parsed.users : fallback.users).map(user => ({
+      ...user,
+      role: String(user.role || "").toLowerCase().replace(/\s+/g, "") === "poonly" ? "MTS" : user.role,
+      specialAccess: normalizeSpecialAccess(user.specialAccess)
+    })),
     attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
     salesTargets: Array.isArray(parsed.salesTargets) ? parsed.salesTargets : []
   };
@@ -869,11 +870,15 @@ function publicSettings(settings, user) {
     company2: settings.company2,
     attachments: settings.attachments,
     purchaseSupplierAccess: (settings.users||[]).find(x=>x.id===user?.id)?.purchaseSupplierAccess||[],
+    specialAccess: normalizeSpecialAccess((settings.users||[]).find(x=>x.id===user?.id)?.specialAccess || user?.specialAccess),
     oolAccess: require('./ool-access').oolAccess(user),
     ool: {hideDeliveredWithoutPrice:settings.ool?.hideDeliveredWithoutPrice===true},
     salesTargets: settings.salesTargets || [],
-    workflowSalesPeople: isAdmin(user) ? (settings.users || []).filter(item => isStaff(item) && item.active !== false).map(item => ({ id: item.id, name: item.name })) : [],
-    users: isStaff(user) ? [] : (settings.users || []).map(({ passwordHash: _passwordHash, ...entry }) => entry)
+    workflowSalesPeople: !user || isAdmin(user) || user?.specialAccess?.workflow === 'edit' ? (settings.users || []).filter(item => isStaff(item) && item.active !== false).map(item => ({ id: item.id, name: item.name })) : [],
+    salesPeople: !user || isAdmin(user) || user?.specialAccess?.sales === 'edit' ? (settings.users || []).filter(item => item.active !== false && (isAdmin(item) || isStaff(item))).map(({ id, name, role, email }) => ({ id, name, role, email })) : [],
+    users: !user || isAdmin(user) ? (settings.users || []).map(({ passwordHash: _passwordHash, ...entry }) => entry)
+      : String(user.role || '').toLowerCase() === 'mts' || user.specialAccess?.projects
+        ? (settings.users || []).map(({ id, name, email, role, active }) => ({ id, name, email, role, active })) : []
   };
 }
 
@@ -933,7 +938,7 @@ async function sessionUser(req) {
     return null;
   }
   req.authSettings = settings;
-  return { id: user.id, name: user.name, role: user.role, email: user.email, purchaseSupplierAccess:user.purchaseSupplierAccess||[],oolAccess:require('./ool-access').oolAccess(user) };
+  return { id: user.id, name: user.name, role: user.role, email: user.email, specialAccess:normalizeSpecialAccess(user.specialAccess), purchaseSupplierAccess:user.purchaseSupplierAccess||[],oolAccess:require('./ool-access').oolAccess(user) };
 }
 
 function isAdmin(user) {
@@ -1909,8 +1914,8 @@ function salesProjectStatusView(store, project, inventory) {
   return { project: { ...salesProjectWithPayment(store, project), status }, order, status };
 }
 
-async function salesCrmView(store, user) {
-  const [inventory, appSettings] = await Promise.all([readInventory(), readSettings()]);
+async function salesCrmView(store, user, inventoryOverride) {
+  const [inventory, appSettings] = await Promise.all([inventoryOverride || readInventory(), readSettings()]);
   const staff = isStaff(user);
   const quotationsByEnquiry = new Map();
   for (const quote of store.quotations) {
@@ -3966,7 +3971,7 @@ async function handleApi(req, res) {
   if(url.pathname==='/api/administration/cron')return administrationApi.cron(req,res);
   const parts = url.pathname.split("/").filter(Boolean);
   if (parts[0] === "api" && parts[1] === "field") return maintenanceApi.routeField(req, res, url);
-  const user = await sessionUser(req);
+  let user = await sessionUser(req);
 
   if (req.method === "GET" && url.pathname === "/api/auth/me") {
     const settings = req.authSettings || await readSettings();
@@ -4005,6 +4010,29 @@ async function handleApi(req, res) {
   }
 
   if (!user) return sendAuthRequired(res);
+  const signedInUser = user;
+  // Managing logins and grants always requires an actual Admin login.
+  if ((url.pathname.startsWith('/api/settings/users') || ['/api/settings/staff-po-access', '/api/ool/staff-access'].includes(url.pathname))
+      && !isAdmin(user) && req.method !== 'GET') return sendForbidden(res);
+  if (req.method === 'PUT' && /^\/api\/settings\/users\/[^/]+\/special-access$/.test(url.pathname)) {
+    if (!isAdmin(user)) return sendForbidden(res);
+    const targetId = decodeURIComponent(parts[3]);
+    const settings = await readSettings();
+    const target = settings.users.find(entry => entry.id === targetId);
+    if (!target || isAdmin(target)) return send(res, 400, { error: 'Select a Staff or MTS login.' });
+    const body = await readJson(req);
+    const requested = body.specialAccess;
+    if (!requested || typeof requested !== 'object' || Array.isArray(requested) ||
+        Object.keys(requested).some(section => !SPECIAL_ACCESS_SECTIONS.includes(section) || !['view', 'edit', ''].includes(requested[section]))) {
+      return send(res, 400, { error: 'Invalid Special Access selection.' });
+    }
+    target.specialAccess = normalizeSpecialAccess(requested);
+    await writeSettings(settings);
+    return send(res, 200, { settings: publicSettings(settings, user) });
+  }
+  const delegated = delegatedRequest(user, url.pathname, req.method);
+  if (delegated.denied) return sendForbidden(res);
+  user = delegated.user;
   if(url.pathname==='/api/settings/ool')return oolSettingsApi.route(req,res,user);
   if(url.pathname.startsWith('/api/recorded-deliveries'))return recordedDeliveriesApi.route(req,res,url,user);
   if(url.pathname.startsWith('/api/project-workspace/')) return projectWorkspaceApi.route(req,res,url,user);
@@ -4049,7 +4077,7 @@ async function handleApi(req, res) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/settings") {
-    return send(res, 200, { user, settings: publicSettings(req.authSettings, user) });
+    return send(res, 200, { user: { id: signedInUser.id, name: signedInUser.name, role: signedInUser.role, email: signedInUser.email }, settings: publicSettings(req.authSettings, signedInUser) });
   }
 
   if (req.method === "PUT" && url.pathname === "/api/settings/sales-targets") {
@@ -4085,7 +4113,7 @@ async function handleApi(req, res) {
       logoUploadId: cleanCell(body.logoUploadId || settings[key].logoUploadId || "")
     };
     await writeSettings(settings);
-    return send(res, 200, { user, settings: publicSettings(settings) });
+    return send(res, 200, { user: signedInUser, settings: publicSettings(settings, signedInUser) });
   }
 
   if (req.method === "POST" && url.pathname === "/api/settings/users") {
@@ -4183,7 +4211,7 @@ async function handleApi(req, res) {
     const targetCompany = cleanCell(multipart.find(part => part.name === "companyKey")?.body.toString("utf8"));
     if (upload.category === "Logo" && ["company", "company2"].includes(targetCompany)) settings[targetCompany].logoUploadId = upload.id;
     await writeSettings(settings);
-    return send(res, 201, { upload, settings: publicSettings(settings) });
+    return send(res, 201, { upload, settings: publicSettings(settings, signedInUser) });
   }
 
   if (req.method === "GET" && url.pathname.match(/^\/api\/settings\/uploads\/[^/]+$/)) {
@@ -4202,7 +4230,7 @@ async function handleApi(req, res) {
     for (const key of ["company", "company2"]) if (settings[key].logoUploadId === uploadId) settings[key].logoUploadId = "";
     if (upload) await deleteUpload("settings", upload.storedName);
     await writeSettings(settings);
-    return send(res, 200, { user, settings: publicSettings(settings) });
+    return send(res, 200, { user: signedInUser, settings: publicSettings(settings, signedInUser) });
   }
 
   if (req.method === "GET" && url.pathname === "/api/projects") {

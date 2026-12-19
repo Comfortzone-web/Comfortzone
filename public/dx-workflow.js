@@ -53,7 +53,7 @@ function dxIcon(name) { return `<img class="dx-icon" src="/assets/dx-icons/${nam
 function dxSalesPersonBadge() {
   const name = state.salesPerson || state.details?.preparedBy || currentUser?.name || 'Unassigned';
   const icon='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 20v-2a6.5 6.5 0 0 1 13 0v2"/></svg>';
-  if(String(currentUser?.role||'').toLowerCase()!=='admin')return `<div class="workflow-sales-person-badge" aria-label="Sales Person: ${escapeHtml(name)}">${icon}<span><small>Sales Person</small><strong>${escapeHtml(name)}</strong></span></div>`;
+  if(!canEditSpecialSection('workflow'))return `<div class="workflow-sales-person-badge" aria-label="Sales Person: ${escapeHtml(name)}">${icon}<span><small>Sales Person</small><strong>${escapeHtml(name)}</strong></span></div>`;
   const staff=appSettings?.workflowSalesPeople||(appSettings?.users||[]).filter(user=>String(user.role||'').toLowerCase()==='staff'&&user.active!==false);
   const currentIsStaff=staff.some(user=>user.id===state.ownerId);
   return `<label class="workflow-sales-person-badge workflow-sales-person-editable">${icon}<span><small>Sales Person</small><select data-workflow-sales-person aria-label="Sales Person">${currentIsStaff?'':`<option value="" selected disabled>${escapeHtml(name)}</option>`}${staff.map(user=>`<option value="${escapeHtml(user.id)}" ${user.id===state.ownerId?'selected':''}>${escapeHtml(user.name)}</option>`).join('')}</select></span></label>`;

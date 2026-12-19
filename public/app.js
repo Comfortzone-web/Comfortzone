@@ -21,6 +21,8 @@ const workflowTableScrollState = {};
 let projectPersisted = false;
 let projectTouched = false;
 let workflowSaveChain = Promise.resolve();
+let workflowSaveInFlight = 0;
+let vrvRefreshPromise = null;
 let inventoryState = null;
 let inventoryScreen = "dashboard";
 let inventoryDashboardSearchQuery = "";
@@ -411,9 +413,12 @@ function bindShell() {
     else if (activeView === "maintenance") window.maintenanceModule?.revalidate?.();
   };
   window.setInterval(() => refreshActiveView(), 10000);
+  window.setInterval(() => refreshOpenVrvWorkflow(), 8000);
   window.addEventListener("focus", () => window.setTimeout(() => refreshActiveView(true), 16000));
+  window.addEventListener("focus", () => refreshOpenVrvWorkflow());
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) window.setTimeout(() => refreshActiveView(true), 16000);
+    if (!document.hidden) refreshOpenVrvWorkflow();
   });
   const setMobileNavOpen = open => {
     document.body.classList.toggle("mobile-nav-open", open);
@@ -735,10 +740,23 @@ function isStaffUser() {
   return norm(currentUser?.role) === "STAFF";
 }
 
-function currentOolAccess(){return norm(currentUser?.role)==='ADMIN'?'edit':appSettings?.oolAccess||currentUser?.oolAccess||(norm(currentUser?.role)==='STAFF'?'edit':'none');}
+const specialAccessSections = [
+  ['sales', 'Sales Desk'], ['workflow', 'Workflow'], ['inventory', 'Inventory'],
+  ['cheques', 'Cheque Tracker'], ['purchase', 'Purchase Orders'], ['area', 'Area Calculation'],
+  ['projects', 'Projects'], ['maintenance', 'Maintenance'], ['administration', 'Administration'], ['settings', 'Settings']
+];
+function specialAccessLevel(section) {
+  return appSettings?.specialAccess?.[section] || currentUser?.specialAccess?.[section] || '';
+}
+function canEditSpecialSection(section) {
+  return isCurrentAdmin() || specialAccessLevel(section) === 'edit';
+}
+
+function currentOolAccess(){return norm(currentUser?.role)==='ADMIN'||specialAccessLevel('inventory')==='edit'?'edit':specialAccessLevel('inventory')==='view'?'view':appSettings?.oolAccess||currentUser?.oolAccess||(norm(currentUser?.role)==='STAFF'?'edit':'none');}
 function staffPurchasePermissions(){return appSettings?.purchaseSupplierAccess||[];}
-function canEditPurchaseSupplier(name=''){return !isStaffUser()||staffPurchasePermissions().some(x=>x.edit&&(!name||String(x.supplierName).toUpperCase().replace(/[^A-Z0-9]/g,'')===String(name).toUpperCase().replace(/[^A-Z0-9]/g,'')));}
+function canEditPurchaseSupplier(name=''){return canEditSpecialSection('purchase')||!isStaffUser()||staffPurchasePermissions().some(x=>x.edit&&(!name||String(x.supplierName).toUpperCase().replace(/[^A-Z0-9]/g,'')===String(name).toUpperCase().replace(/[^A-Z0-9]/g,'')));}
 function canAccessModule(moduleName) {
+  if (specialAccessLevel(moduleName)) return true;
   if(moduleName==='inventory'&&currentOolAccess()==='view')return true;
   if(moduleName === "administration") return norm(currentUser?.role) === "ADMIN";
   if (moduleName === "cheques") return ["ADMIN", "STAFF", "MTS"].includes(norm(currentUser?.role));
@@ -785,7 +803,7 @@ function toggleActiveSidebarGroup(group) {
 }
 
 function applySidebarSubnavVisibility() {
-  document.querySelectorAll('[data-inventory-view]').forEach(button=>{if(button.dataset.inventoryView!=='ool')button.classList.toggle('hidden',isPoOnlyUser());});
+  document.querySelectorAll('[data-inventory-view]').forEach(button=>{if(button.dataset.inventoryView!=='ool')button.classList.toggle('hidden',isPoOnlyUser() && !specialAccessLevel('inventory'));});
   document.querySelector('[data-inventory-view="ool"]')?.classList.toggle("hidden", currentOolAccess()==='none');
   const activeGroup = activeSidebarGroup();
   [
@@ -944,6 +962,38 @@ function fetchWorkflowProject(id) {
   return request;
 }
 
+function refreshOpenVrvWorkflow() {
+  if (document.hidden || activeView !== 'canvas' || !state?.id || isDxWorkflow() || !projectPersisted ||
+      projectTouched || workflowSaveInFlight || vrvBusy || vrvUploading || workflowUploadLoading || vrvRefreshPromise ||
+      canvas.contains(document.activeElement) && document.activeElement?.matches?.('input, textarea, select, [contenteditable]')) return;
+  const projectId = state.id;
+  const openedState = state;
+  const request = api(`/api/projects/${projectId}`).then(project => {
+    if (activeView !== 'canvas' || state !== openedState || projectTouched || workflowSaveInFlight ||
+        vrvBusy || vrvUploading || workflowUploadLoading || !project || project.updatedAt === state.updatedAt) return;
+    // Keep the page the viewer is on while accepting another login's saved report and schedule.
+    const step = state.vrv?.step;
+    const reportTab = state.vrv?.reportTab;
+    const scroller = document.querySelector('#canvasView');
+    const top = scroller?.scrollTop || 0;
+    const left = scroller?.scrollLeft || 0;
+    const tablePositions = [...canvas.querySelectorAll('.vrv-table-scroll')].map(table => [table.scrollTop, table.scrollLeft]);
+    state = project;
+    state.vrv ||= {};
+    if (step) state.vrv.step = step;
+    if (reportTab) state.vrv.reportTab = reportTab;
+    workflowProjectCache.set(projectId, { project: structuredClone(project), loadedAt: Date.now() });
+    renderVrvWorkspace();
+    if (scroller) { scroller.scrollTop = top; scroller.scrollLeft = left; }
+    [...canvas.querySelectorAll('.vrv-table-scroll')].forEach((table, index) => {
+      if (tablePositions[index]) [table.scrollTop, table.scrollLeft] = tablePositions[index];
+    });
+  }).catch(error => console.warn('Could not refresh VRV workflow', error))
+    .finally(() => { if (vrvRefreshPromise === request) vrvRefreshPromise = null; });
+  vrvRefreshPromise = request;
+  return request;
+}
+
 async function loadProject(id, mode = '') {
   if (!canAccessModule("workflow")) return showPurchaseOrders("list");
   const openSequence = ++workflowOpenSequence;
@@ -1070,11 +1120,14 @@ async function saveProject(options = {}) {
     const snapshot = structuredClone(state);
     projectTouched = false;
     let saved;
+    workflowSaveInFlight += 1;
     try {
       saved = await api(`/api/projects/${projectId}`, { method: "PUT", body: JSON.stringify(snapshot) });
     } catch (error) {
       if (state?.id === projectId) projectTouched = true;
       throw error;
+    } finally {
+      workflowSaveInFlight -= 1;
     }
     if (state?.id !== projectId) return;
     if (!projectTouched) state = saved;
@@ -1256,7 +1309,7 @@ function showAdministration(page = 'dashboard', navigate = true) {
   document.querySelectorAll('[data-administration-view]').forEach(b=>b.classList.toggle('active',b.dataset.administrationView===page));
   renderViewActions();
   if(navigate)history.pushState({},'',`/administration/${page}`);
-  window.administration.open(page,currentUser);
+  window.administration.open(page, specialAccessLevel('administration') ? { ...currentUser, role: 'Admin' } : currentUser);
 }
 window.showAdministration=showAdministration;
 
@@ -1357,8 +1410,8 @@ async function showInventory(screen = "dashboard") {
 
 async function showPurchaseOrders(screen = "form") {
   if (!canAccessModule("purchase")) return showLockedModuleToast();
-  if(isStaffUser()&&screen==="suppliers")return showLockedModuleToast();
-  if(isStaffUser()&&screen==="form"&&!canEditPurchaseSupplier())screen="list";
+  if(isStaffUser()&&screen==="suppliers"&&!specialAccessLevel('purchase'))return showLockedModuleToast();
+  if(isStaffUser()&&screen==="form"&&!canEditSpecialSection('purchase')&&!canEditPurchaseSupplier())screen="list";
   activeView = "purchaseOrders";
   hideProjectManagementView();
   setCanvasActionsVisible(false);
@@ -1657,28 +1710,35 @@ async function loadSettings() {
 
 function renderSettings() {
   const root = $("#settingsRoot");
-  if (!isCurrentAdmin()) {
+  if (!canAccessModule('settings')) {
     root.innerHTML = `<div class="inventory-card"><h2>Settings</h2><p class="inventory-muted">Only Admin users can edit company settings and login access.</p></div>`;
     return;
   }
   settingsDraft = settingsDraft || structuredClone(appSettings);
   root.innerHTML = `
     <div class="settings-page">
+      ${specialAccessLevel('settings') === 'view' ? '<p class="settings-access-notice">View access · Changes require Edit access.</p>' : ''}
       <div class="settings-grid">
         ${settingsCompanyCard("company", "Company Details")}
         ${settingsAttachmentsCard()}
       </div>
-      ${settingsUsersCard()}
-      <section class="inventory-card settings-card staff-po-settings" id="staffPOAccessSettings"></section>
-      <section class="inventory-card settings-card settings-ool" id="oolListSettings"></section>
-      ${window.chequeManagement?.settingsCard?.() || ''}
-      ${settingsCostingCard()}
-      ${settingsSalesTargetsCard()}
+      ${isCurrentAdmin() ? settingsUsersCard() : ''}
+      ${isCurrentAdmin() ? '<section class="inventory-card settings-card staff-po-settings" id="staffPOAccessSettings"></section><section class="inventory-card settings-card settings-ool" id="oolListSettings"></section>' : ''}
+      ${isCurrentAdmin() ? window.chequeManagement?.settingsCard?.() || '' : ''}
+      ${isCurrentAdmin() ? settingsCostingCard() + settingsSalesTargetsCard() : ''}
     </div>
   `;
-  window.chequeManagement?.loadSettings?.();
-  window.staffPOSettings?.mount(root.querySelector("#staffPOAccessSettings"));
-  window.oolSettings?.mount(root.querySelector("#oolListSettings"));
+  if (specialAccessLevel('settings') === 'view') {
+    root.querySelectorAll('input, textarea, select, button').forEach(control => {
+      control.disabled = true;
+      control.setAttribute('aria-disabled', 'true');
+    });
+  }
+  if (isCurrentAdmin()) {
+    window.chequeManagement?.loadSettings?.();
+    window.staffPOSettings?.mount(root.querySelector("#staffPOAccessSettings"));
+    window.oolSettings?.mount(root.querySelector("#oolListSettings"));
+  }
 }
 
 function settingsCostingCard() {
@@ -1791,6 +1851,7 @@ function settingsUsersCard() {
             <td><input data-settings-user="${escapeHtml(user.id)}" data-user-field="position" value="${escapeHtml(user.position || "")}" placeholder="Company position"></td>
             <td><select data-settings-user="${escapeHtml(user.id)}" data-user-field="active"><option value="true" ${user.active !== false ? "selected" : ""}>Active</option><option value="false" ${user.active === false ? "selected" : ""}>Disabled</option></select></td>
             <td>${rowMenu([
+              ...(!isCurrentAdmin() || user.role === 'Admin' ? [] : [{ label: "Special Access", action: "settings-special-access", id: user.id }]),
               { label: "Set Password", action: "settings-password-user", id: user.id },
               { label: "Save", action: "settings-save-user", id: user.id },
               { label: "Delete", action: "settings-delete-user", id: user.id, danger: true }
@@ -1809,6 +1870,12 @@ function settingsUsersCard() {
         </div>
         <div class="inventory-actions"><button class="ghost-button" data-cancel-settings-user>Cancel</button><button class="primary-button" data-save-new-settings-user>Save User</button></div>
       </div>
+      <dialog class="settings-special-dialog" id="settingsSpecialAccessDialog" aria-labelledby="settingsSpecialAccessTitle">
+        <div class="settings-special-head"><div><h3 id="settingsSpecialAccessTitle">Special Access</h3><p data-special-user></p></div><button type="button" data-special-close aria-label="Close Special Access">×</button></div>
+        <p class="settings-special-hint">Choose main sidebar sections. View is read only; Edit gives admin level access within that section. Login and Special Access management stays with Admin.</p>
+        <div class="settings-special-list">${specialAccessSections.map(([section, label]) => `<label><span>${escapeHtml(label)}</span><select data-special-section="${section}" aria-label="${escapeHtml(label)} access"><option value="">No special access</option><option value="view">View</option><option value="edit">Edit</option></select></label>`).join('')}</div>
+        <div class="settings-special-actions"><button type="button" class="ghost-button" data-special-close>Cancel</button><button type="button" class="primary-button" data-special-save>Save Access</button></div>
+      </dialog>
     </section>
   `;
 }
@@ -1816,6 +1883,8 @@ function settingsUsersCard() {
 async function handleSettingsClick(event) {
   const target = event.target.closest("button");
   if (!target || !$("#settingsRoot").contains(target)) return;
+  if (target.dataset.specialClose !== undefined) return $("#settingsSpecialAccessDialog")?.close();
+  if (target.dataset.specialSave !== undefined) return saveSpecialAccess(target);
   if (target.dataset.chequeSettingsSave !== undefined) return window.chequeManagement?.saveSettings();
   if (target.dataset.rowMenu !== undefined) {
     const menu = target.closest(".row-menu").querySelector(".row-menu-list");
@@ -1843,9 +1912,44 @@ async function handleSettingsClick(event) {
     if (target.dataset.menuAction === "settings-preview-file") return window.open(`/api/settings/uploads/${encodeURIComponent(target.dataset.menuId)}`, "_blank");
     if (target.dataset.menuAction === "settings-delete-file") return deleteSettingsUpload(target.dataset.menuId);
     if (target.dataset.menuAction === "settings-save-user") return saveSettingsUser(target.dataset.menuId);
+    if (target.dataset.menuAction === "settings-special-access") return openSpecialAccess(target.dataset.menuId);
     if (target.dataset.menuAction === "settings-password-user") return setSettingsUserPassword(target.dataset.menuId);
     if (target.dataset.menuAction === "settings-delete-user") return deleteSettingsUser(target.dataset.menuId);
   }
+}
+
+function openSpecialAccess(userId) {
+  if (!isCurrentAdmin()) return;
+  const user = settingsDraft?.users?.find(entry => entry.id === userId);
+  const dialog = $("#settingsSpecialAccessDialog");
+  if (!user || !dialog) return;
+  dialog.dataset.userId = userId;
+  dialog.querySelector('[data-special-user]').textContent = `${user.name || user.email} · ${user.role}`;
+  dialog.querySelectorAll('[data-special-section]').forEach(select => {
+    select.value = user.specialAccess?.[select.dataset.specialSection] || '';
+  });
+  dialog.showModal();
+}
+
+async function saveSpecialAccess(button) {
+  if (!isCurrentAdmin()) return;
+  const dialog = $("#settingsSpecialAccessDialog");
+  const userId = dialog?.dataset.userId;
+  if (!userId || button.disabled) return;
+  const specialAccess = Object.fromEntries([...dialog.querySelectorAll('[data-special-section]')]
+    .filter(select => select.value).map(select => [select.dataset.specialSection, select.value]));
+  button.disabled = true;
+  try {
+    const result = await api(`/api/settings/users/${encodeURIComponent(userId)}/special-access`, {
+      method: 'PUT', body: JSON.stringify({ specialAccess })
+    });
+    dialog.close();
+    appSettings = result.settings;
+    settingsDraft = structuredClone(appSettings);
+    renderSettings();
+    toast('Special Access saved');
+  } catch (error) { toast(error.message || 'Could not save Special Access'); }
+  finally { button.disabled = false; }
 }
 
 function handleSettingsInput(event) {
@@ -2030,7 +2134,7 @@ function refreshSalesCrmInBackground(force = false) {
 
 function salesData() {
   if (salesCrmState) return salesCrmState;
-  return isStaffUser() ? { ...salesCrmData, leads: [], quotations: [] } : salesCrmData;
+  return isStaffUser() && !specialAccessLevel('sales') ? { ...salesCrmData, leads: [], quotations: [] } : salesCrmData;
 }
 
 function nextSalesEnquiryNoDefault() {
@@ -3902,7 +4006,7 @@ function openSalesProjectDrawer(itemId = "", draft = null) {
   const modelOptions = (inventoryState?.models || inventoryState?.stock || []).map(item => item.modelNo || item.model || item.name || "").filter(Boolean);
   const salesPeople = (appSettings?.users || []).filter(user => user.active !== false && user.id && user.name);
   const selectedSalesPeople = [...new Set((project.ownerIds?.length ? project.ownerIds : project.ownerId ? [project.ownerId] : []).filter(Boolean))].slice(0, 3);
-  const salesPersonField = norm(currentUser?.role) === "ADMIN"
+  const salesPersonField = canEditSpecialSection('sales')
     ? `<div class="sales-project-person-field"><span>Sales Person</span><div class="sales-project-person-picker" data-project-person-picker><div data-project-person-tags></div><input type="text" data-project-person-search role="combobox" aria-label="Search sales people" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="Search sales people"><div class="sales-project-person-options" data-project-person-options role="listbox" hidden></div></div></div>`
     : `<div class="sales-project-person-field"><span>Sales Person</span><div data-project-person-tags></div></div>`;
   const modal = document.createElement("div");
@@ -4847,12 +4951,12 @@ function salesQuotationTabButton(value, label) {
 }
 
 function salesQuotePersonUsers() {
-  const users = appSettings?.users?.length ? appSettings.users : [currentUser];
+  const users = appSettings?.users?.length ? appSettings.users : appSettings?.salesPeople?.length ? appSettings.salesPeople : [currentUser];
   return users.filter(user => user?.id && user.name && user.active !== false && ["ADMIN", "STAFF"].includes(norm(user.role)));
 }
 
 function salesQuotePersonName() {
-  if (isStaffUser()) return currentUser?.name || "";
+  if (isStaffUser() && !canEditSpecialSection('sales')) return currentUser?.name || "";
   const draft = salesQuotationDraft || {};
   const users = salesQuotePersonUsers();
   const selected = users.find(user => user.id === draft.ownerId)
@@ -4868,8 +4972,8 @@ function salesQuotePersonFieldHtml() {
   const name = salesQuotePersonName();
   const linked = salesQuotePersonUsers().some(user => user.id === salesQuotationDraft?.ownerId);
   return `<div class="sales-quote-person-field"><span>Sales Person</span><div class="sales-quote-person-picker" data-sales-quote-person-picker>
-    <input type="text" data-sales-quote-person-input class="${linked ? "is-linked" : ""}" value="${escapeHtml(name)}" ${isCurrentAdmin() ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"' : "readonly"} aria-label="Sales Person" placeholder="Select or type a name">
-    ${isCurrentAdmin() ? `<div class="sales-project-person-options" data-sales-quote-person-options role="listbox" hidden></div>` : ""}
+    <input type="text" data-sales-quote-person-input class="${linked ? "is-linked" : ""}" value="${escapeHtml(name)}" ${canEditSpecialSection('sales') ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"' : "readonly"} aria-label="Sales Person" placeholder="Select or type a name">
+    ${canEditSpecialSection('sales') ? `<div class="sales-project-person-options" data-sales-quote-person-options role="listbox" hidden></div>` : ""}
   </div></div>`;
 }
 
@@ -4889,7 +4993,7 @@ function renderSalesQuotePersonOptions() {
 }
 
 function updateSalesQuotePersonInput(input) {
-  if (!salesQuotationDraft || !isCurrentAdmin()) return;
+  if (!salesQuotationDraft || !canEditSpecialSection('sales')) return;
   const person = salesQuotePersonUsers().find(user => norm(user.name) === norm(input.value));
   salesQuotationDraft.ownerId = person?.id || "";
   salesQuotationDraft.salesperson = person?.name || input.value;
@@ -4898,7 +5002,7 @@ function updateSalesQuotePersonInput(input) {
 }
 
 function handleSalesQuotePersonKeydown(event) {
-  if (!event.target.matches("[data-sales-quote-person-input]") || !["Backspace", "Delete"].includes(event.key) || !salesQuotationDraft?.ownerId || !isCurrentAdmin()) return;
+  if (!event.target.matches("[data-sales-quote-person-input]") || !["Backspace", "Delete"].includes(event.key) || !salesQuotationDraft?.ownerId || !canEditSpecialSection('sales')) return;
   event.preventDefault();
   event.target.value = "";
   salesQuotationDraft.ownerId = "";
@@ -5631,7 +5735,7 @@ async function saveOrderBookInBackground(payload) {
     const orders = [...(salesData().orderBook || [])];
     const index = orders.findIndex(order => order.id === response.savedItemId);
     const previousOrderNo = index >= 0 ? orders[index].orderNo : "";
-    const visible = !isStaffUser() || response.savedItem.salesPersonId === userId;
+    const visible = !isStaffUser() || specialAccessLevel('sales') || response.savedItem.salesPersonId === userId;
     if (index >= 0 && !visible) orders.splice(index, 1);
     else if (index >= 0) orders[index] = response.savedItem;
     else if (visible) orders.unshift(response.savedItem);
@@ -7397,9 +7501,9 @@ async function saveSalesQuotation(status = "Draft", triggerButton = null) {
   if (!salesQuotationDraft || salesQuotationSaving) return;
   const savedCustomer = requireSavedSalesCustomer(salesQuotationDraft.customer, "Quotation customer");
   if (!savedCustomer) return;
-  if (isCurrentAdmin() && !String(salesQuotationDraft.salesperson || "").trim())
+  if (canEditSpecialSection('sales') && !String(salesQuotationDraft.salesperson || "").trim())
     return toast("Enter a sales person before saving the quotation.");
-  if (isStaffUser()) {
+  if (isStaffUser() && !canEditSpecialSection('sales')) {
     salesQuotationDraft.ownerId = currentUser.id;
     salesQuotationDraft.salesperson = currentUser.name;
   }
@@ -8817,7 +8921,7 @@ function renderViewActions() {
     actions.classList.remove("hidden");
     actions.innerHTML = `
       <button class="ghost-button" id="headerPoListBtn">${purchaseScreen === "form" ? poIcon("document") : ""}<span>Purchase Orders</span></button>
-      ${isStaffUser()?'':`<button class="ghost-button" id="headerPoSuppliersBtn">${purchaseScreen === "form" ? poIcon("people") : ""}<span>Suppliers</span></button>`}
+      ${isStaffUser()&&!canEditSpecialSection('purchase')?'':`<button class="ghost-button" id="headerPoSuppliersBtn">${purchaseScreen === "form" ? poIcon("people") : ""}<span>Suppliers</span></button>`}
       ${!canEditPurchaseSupplier() ? "" : `<button class="primary-button" id="headerPoManualBtn">${purchaseScreen === "form" ? poIcon("plus") : ""}<span>Create PO</span></button>
       <button class="ghost-button" id="headerPoUploadBtn">${purchaseScreen === "form" ? poIcon("upload") : ""}<span>Upload</span></button>`}
     `;
@@ -9251,7 +9355,7 @@ function renderPurchaseOrders() {
   if (purchaseScreen === "list") root.innerHTML = purchaseOrderListHtml();
   else if (purchaseScreen === "suppliers") root.innerHTML = purchaseSupplierListHtml();
   else root.innerHTML = purchaseOrderFormPageHtml();
-  if (isStaffUser() && purchaseScreen === "form"&&!canEditPurchaseSupplier(purchaseDraft?.supplierName)) {
+  if (isStaffUser() && !canEditSpecialSection('purchase') && purchaseScreen === "form"&&!canEditPurchaseSupplier(purchaseDraft?.supplierName)) {
     root.querySelectorAll("input, select, textarea, button").forEach(control => {
       if (control.id !== "poDownloadBtn") control.disabled = true;
     });
@@ -9350,13 +9454,13 @@ function purchaseSupplierListHtml() {
         </div>
         <div class="inventory-search">
           <input id="poSupplierSearchInput" type="search" placeholder="Search supplier, TRN, phone..." value="${escapeHtml(purchaseSupplierSearchQuery)}">
-          ${isStaffUser() ? "" : `<button class="primary-button" id="poAddSupplierBtn">Create New Supplier</button>`}
+          ${isStaffUser()&&!canEditSpecialSection('purchase') ? "" : `<button class="primary-button" id="poAddSupplierBtn">Create New Supplier</button>`}
         </div>
       </div>
       <table class="inventory-table po-supplier-table">
         <thead><tr><th>Supplier Name</th><th>TRN</th><th>Contact</th><th>Email</th><th>Payment Terms</th><th>Action</th></tr></thead>
         <tbody>
-          ${suppliers.map(supplier => `<tr><td><strong>${escapeHtml(supplier.supplierName)}</strong><br><span class="inventory-muted">${escapeHtml(supplier.address || "")}</span></td><td>${escapeHtml(supplier.trn || "")}</td><td>${escapeHtml(supplier.contactPerson || "")}<br><span class="inventory-muted">${escapeHtml(supplier.phone || "")}</span></td><td>${escapeHtml(supplier.email || "")}</td><td>${escapeHtml(supplier.paymentTerms || "")}</td><td>${isStaffUser() ? "" : rowMenu([{label:"Edit",action:"edit-po-supplier",id:supplier.id},{label:"Delete",action:"delete-po-supplier",id:supplier.id,danger:true}])}</td></tr>`).join("") || `<tr><td colspan="6">No suppliers added.</td></tr>`}
+          ${suppliers.map(supplier => `<tr><td><strong>${escapeHtml(supplier.supplierName)}</strong><br><span class="inventory-muted">${escapeHtml(supplier.address || "")}</span></td><td>${escapeHtml(supplier.trn || "")}</td><td>${escapeHtml(supplier.contactPerson || "")}<br><span class="inventory-muted">${escapeHtml(supplier.phone || "")}</span></td><td>${escapeHtml(supplier.email || "")}</td><td>${escapeHtml(supplier.paymentTerms || "")}</td><td>${isStaffUser()&&!canEditSpecialSection('purchase') ? "" : rowMenu([{label:"Edit",action:"edit-po-supplier",id:supplier.id},{label:"Delete",action:"delete-po-supplier",id:supplier.id,danger:true}])}</td></tr>`).join("") || `<tr><td colspan="6">No suppliers added.</td></tr>`}
         </tbody>
       </table>
     </section>
@@ -9716,7 +9820,7 @@ function bindPurchaseEvents() {
   supplierInput?.addEventListener("change", () => applyPurchaseSupplierToDraft(supplierInput.value));
   const projectInput = document.querySelector('#poProjectInput');
   const projectPicker = projectInput?.closest('.po-project-picker');
-  if (!projectInput || isStaffUser()) return;
+  if (!projectInput || isStaffUser()&&!canEditSpecialSection('purchase')) return;
   projectInput.addEventListener('focus', () => updatePurchaseProjectSuggestions(projectInput));
   projectInput.addEventListener('keydown', event => {
     if (event.key === ',' || event.key === 'Enter') {
@@ -12723,7 +12827,7 @@ function purchaseOrderActionMenu(order) {
   if (order.canEditOC!==false && String(order.supplierName||'').toUpperCase().replace(/[^A-Z0-9]/g,'') === "DAIKINAIRCONDITIONINGLLC") items.push({label:order.hasOC?"Edit OC":"Add OC",action:"ool-oc",id:order.id});
   if (canEditPurchaseSupplier(order.supplierName)) items.push({ label: "Edit", action: "edit-po", id: order.id }, { label: "Revision", action: "revision-po", id: order.id });
   items.push({ label: "Download", action: "download-po", id: order.id });
-  if (!isStaffUser()) items.push({ label: "Delete", action: "delete-po", id: order.id, danger: true });
+  if (!isStaffUser()||canEditSpecialSection('purchase')) items.push({ label: "Delete", action: "delete-po", id: order.id, danger: true });
   return rowMenu(items);
 }
 
@@ -14615,15 +14719,30 @@ async function extractDocxDocumentXml(file) {
 
 async function extractVrvUpload(uploadId) {
   await workflowSaveChain.catch(() => {});
-  const extracted = await api(`/api/projects/${state.id}/extract/vrv`, {
+  const projectId = state.id;
+  const extracted = await api(`/api/projects/${projectId}/extract/vrv`, {
     method: "POST",
     body: JSON.stringify({ uploadId })
   });
+  if (state?.id !== projectId) return;
   state.extracted = state.extracted || {};
   state.extracted.vrv = extracted;
   if (state.vrv) state.vrv.reportCleared = false;
   if (extracted.projectName && !state.details.project) state.details.project = extracted.projectName;
+  if (extracted.vrvRows && extracted.vrvRows.length) {
+    buildVrvSchedule(extracted.vrvRows);
+  } else {
+    state.tables.vrvSchedule.rows = [];
+    if (state.vrv) state.vrv.scheduleCleared = true;
+  }
+  autoLayoutWorkflow();
+  // Publish the extracted report and schedule before the price list is fetched.
+  projectTouched = true;
+  await saveProject({ force: true, allowHidden: true });
+  if (state?.id !== projectId) return;
+  if (activeView === 'canvas') render();
   await ensureWorkflowCostingPriceList();
+  if (state?.id !== projectId) return;
   if (extracted.materialRows && extracted.materialRows.length) {
     buildCosting(extracted.materialRows.map(row => [row.model, row.qty]));
     buildBoqFromCosting();
@@ -14633,13 +14752,7 @@ async function extractVrvUpload(uploadId) {
     recalcCosting();
     recalcBoq();
   }
-  if (extracted.vrvRows && extracted.vrvRows.length) {
-    buildVrvSchedule(extracted.vrvRows);
-  } else {
-    state.tables.vrvSchedule.rows = [];
-    if (state.vrv) state.vrv.scheduleCleared = true;
-  }
-  autoLayoutWorkflow();
+  projectTouched = true;
   toast(extracted.message || "VRV extraction completed");
 }
 
