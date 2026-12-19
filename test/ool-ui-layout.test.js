@@ -10,6 +10,23 @@ const start = source.indexOf("function listTableHTML(");
 const end = source.indexOf("function render(){", start);
 assert.ok(start >= 0 && end > start);
 
+test("OOL List puts undated POs first, then dated POs newest first", () => {
+  const context = {};
+  vm.createContext(context);
+  const sortStart = source.indexOf("function recentOolLines(");
+  const sortEnd = source.indexOf("function sdLink(", sortStart);
+  assert.ok(sortStart >= 0 && sortEnd > sortStart);
+  vm.runInContext(source.slice(sortStart, sortEnd), context);
+  const rows = [
+    { id: "older", poId: "old", poNo: "PO-1", documentDate: "2026-10-01" },
+    { id: "newer-first", poId: "new", poNo: "PO-2", documentDate: "2026-12-04" },
+    { id: "undated", poId: "pending", poNo: "PO-3", documentDate: "" },
+    { id: "newer-second", poId: "new", poNo: "PO-2", documentDate: "2026-12-04" },
+    { id: "middle", poId: "middle", poNo: "PO-4", documentDate: "15/11/2026" }
+  ];
+  assert.deepEqual(Array.from(context.recentOolLines(rows), row => row.id), ["undated", "newer-first", "newer-second", "middle", "older"]);
+});
+
 test("OOL List keeps long project, model and PO values in allocated columns", () => {
   const context = {
     page: 1,

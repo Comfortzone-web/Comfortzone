@@ -62,7 +62,7 @@ window.OOL = (() => {
   function recentOolLines(lines){
     const groups=new Map();
     for(const line of lines){const key=line.poId||line.poNo||line.id;const raw=String(line.documentDate||line.poDate||'');const match=raw.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);const date=match?`${match[3]}-${match[2]}-${match[1]}`:raw.slice(0,10);const stamp=/^\d{4}-\d{2}-\d{2}$/.test(date)?date:'';if(!groups.has(key))groups.set(key,{key,date:stamp,poNo:line.poNo||'',lines:[]});const group=groups.get(key);if(stamp>group.date)group.date=stamp;group.lines.push(line);}
-    return [...groups.values()].sort((a,b)=>b.date.localeCompare(a.date)||b.poNo.localeCompare(a.poNo,undefined,{numeric:true})).flatMap(group=>group.lines);
+    return [...groups.values()].sort((a,b)=>{if(!a.date||!b.date){if(!a.date&&b.date)return -1;if(a.date&&!b.date)return 1;}return b.date.localeCompare(a.date)||b.poNo.localeCompare(a.poNo,undefined,{numeric:true});}).flatMap(group=>group.lines);
   }
   function sdLink(sd,model='',note=''){return sd?`<a href="#" class="ool-sd-link" data-recorded-sd="${esc(sd)}" data-recorded-model="${esc(model)}" data-recorded-note="${esc(note)}" title="View recorded delivery">${esc(sd)}</a>`:'—';}
   function filtered(){return recentOolLines(state.lines).filter(l=>(!filters.status||l.status===filters.status)&&(!filters.poNo||l.poNo===filters.poNo)&&(!filters.sor||l.sor===filters.sor)&&(l.remaining||l.confirmedQty<l.orderQty)&&[l.sd,l.sor,l.poNo,l.project,l.model].join(' ').toLowerCase().includes(search.toLowerCase()));}
