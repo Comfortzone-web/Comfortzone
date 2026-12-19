@@ -4033,7 +4033,7 @@ function openSalesProjectDrawer(itemId = "", draft = null) {
             ${salesProjectDrawerField("Status", "status", salesProjectCurrentStatus(project) === "Completed" ? "Delivered" : salesProjectCurrentStatus(project), salesProjectStatusOptions())}
             ${salesPersonField}
             ${salesProjectDrawerField("Created Date", "createdDate", formatSalesDateInput(project.createdDate || project.date || todaySalesDateInput()), null, "dateText")}
-            <label>Orderbook No.<select data-project-drawer-field="orderBookNo" ${isCurrentAdmin()?'':'disabled aria-disabled="true" title="Only Admin can change Orderbook No."'}><option value="">Select Orderbook No.</option>${(salesData().orderBook || []).filter(order => norm(order.customer) === norm(project.customer) && (!(salesData().projects || []).some(other => other.id !== project.id && norm(salesProjectOrderBookNo(other)) === norm(order.orderNo)))).map(order => `<option value="${escapeHtml(order.orderNo)}" ${norm(salesProjectOrderBookNo(project)) === norm(order.orderNo) ? "selected" : ""}>${escapeHtml(order.orderNo)}</option>`).join("")}</select></label>
+            <label>Orderbook No.<select data-project-drawer-field="orderBookNo"><option value="">Select Orderbook No.</option>${salesProjectOrderBookNo(project) && !(salesData().orderBook || []).some(order => norm(order.orderNo) === norm(salesProjectOrderBookNo(project))) ? `<option value="${escapeHtml(salesProjectOrderBookNo(project))}" selected>${escapeHtml(salesProjectOrderBookNo(project))}</option>` : ''}${(salesData().orderBook || []).filter(order => norm(order.customer) === norm(project.customer) && (!(salesData().projects || []).some(other => other.id !== project.id && norm(salesProjectOrderBookNo(other)) === norm(order.orderNo)))).map(order => `<option value="${escapeHtml(order.orderNo)}" ${norm(salesProjectOrderBookNo(project)) === norm(order.orderNo) ? "selected" : ""}>${escapeHtml(order.orderNo)}</option>`).join("")}</select></label>
           </div>
         </section>
         <section class="sales-project-form-section">
@@ -4082,8 +4082,10 @@ function openSalesProjectDrawer(itemId = "", draft = null) {
     const selected = orderBookSelect.value;
     const orders = (salesData().orderBook || []).filter(order => norm(order.customer) === norm(projectCustomer.value)
       && !(salesData().projects || []).some(other => other.id !== project.id && norm(salesProjectOrderBookNo(other)) === norm(order.orderNo)));
-    orderBookSelect.innerHTML = `<option value="">Select Orderbook No.</option>${orders.map(order => `<option value="${escapeHtml(order.orderNo)}">${escapeHtml(order.orderNo)}</option>`).join("")}`;
-    if (orders.some(order => order.orderNo === selected)) orderBookSelect.value = selected;
+    const keepHiddenLink = norm(selected) === norm(project.orderBookNo) && norm(projectCustomer.value) === norm(project.customer)
+      && !orders.some(order => norm(order.orderNo) === norm(selected));
+    orderBookSelect.innerHTML = `<option value="">Select Orderbook No.</option>${keepHiddenLink ? `<option value="${escapeHtml(selected)}">${escapeHtml(selected)}</option>` : ''}${orders.map(order => `<option value="${escapeHtml(order.orderNo)}">${escapeHtml(order.orderNo)}</option>`).join("")}`;
+    if (keepHiddenLink || orders.some(order => norm(order.orderNo) === norm(selected))) orderBookSelect.value = selected;
   });
   modal._salesPersonIds = selectedSalesPeople;
   const personSearch = modal.querySelector("[data-project-person-search]");
@@ -5786,7 +5788,7 @@ function openOrderBookForm(orderId = "", draft = null) {
           orderBookField("division", "Division", item.division, "select", ["Project/Inst", "Maint/Replace", "Trading"]),
           orderBookField("typeOfUnit", "Type of Unit", item.typeOfUnit === "VRV+DX" ? "VRV + DX" : item.typeOfUnit || "OTHERS", "select", ORDER_BOOK_UNIT_TYPES),
           orderBookField("brand", "Brand", item.brand),
-          `<div class="order-book-project-field"><label for="orderBookProjectNo">Project No.</label><input id="orderBookProjectNo" ${isCurrentAdmin()?'':'readonly aria-readonly="true" title="Only Admin can change Project No."'} data-order-book-field="projectNo" value="${escapeHtml(item.projectNo || "")}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="Search project no. or name"><div class="order-book-project-options" data-order-book-project-options role="listbox" hidden></div></div>`,
+          `<div class="order-book-project-field"><label for="orderBookProjectNo">Project No.</label><input id="orderBookProjectNo" data-order-book-field="projectNo" value="${escapeHtml(item.projectNo || "")}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="Search project no. or name"><div class="order-book-project-options" data-order-book-project-options role="listbox" hidden></div></div>`,
           `<div class="order-book-grid-spacer"></div>`,
           `<div class="order-book-po-upload"><button type="button" class="sales-secondary order-book-inline-upload" id="scanOrderBookPoBtn">Upload PO</button><div class="order-book-po-file"><small id="orderBookPoScanStatus">${escapeHtml(item.po?.fileName || "Upload PO to auto-fill order details")}</small><button type="button" class="order-book-po-remove" id="removeOrderBookPoBtn" title="Remove uploaded PO" aria-label="Remove uploaded PO" ${item.po?.fileName ? "" : "hidden"}>×</button></div></div>`,
           `<textarea id="orderBookUploadedPoJson" hidden>${escapeHtml(item.po ? JSON.stringify(item.po) : "")}</textarea>`
@@ -5953,7 +5955,6 @@ function setupOrderBookCustomerPicker(modal) {
 }
 
 function setupOrderBookProjectPicker(modal) {
-  if(!isCurrentAdmin())return;
   const input = modal.querySelector('[data-order-book-field="projectNo"]');
   const customer = modal.querySelector('[data-order-book-field="customer"]');
   const options = modal.querySelector("[data-order-book-project-options]");

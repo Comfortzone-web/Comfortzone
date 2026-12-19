@@ -66,13 +66,22 @@ function createProjectWorkspace(d) {
     const match = url.pathname.match(/^\/api\/project-workspace\/([^/]+)(?:\/(.*))?$/);
     if (!match) return;
     const part = match[2] || 'overview';
+    const fastSection = req.method === 'GET' && ['boq', 'costing', 'order', 'documents'].includes(part);
     const inventoryNeeded = ['boq', 'bundle', 'overview', 'documents'].includes(part);
     const [store, inventoryStore] = await Promise.all([d.readSalesCrm(), inventoryNeeded ? d.readInventory() : Promise.resolve(null)]);
-    const visible = await d.salesCrmView(store,user,inventoryStore || undefined);
     const project = store.projects.find(p => p.id === decodeURIComponent(match[1]));
-    if (!project || !visible.projects.some(p => p.id === project.id) || !['admin','staff'].includes(key(user.role))) return d.send(res,404,{error:'Project not found'});
+    if (!project || !['admin','staff'].includes(key(user.role)) || fastSection && key(user.role) === 'staff' && !d.salesProjectAssignedTo(project,user)) return d.send(res,404,{error:'Project not found'});
+    const visible = fastSection ? {
+      projects: [project], orderBook: [],
+      quotations: key(user.role) === 'admin' ? store.quotations : store.quotations.filter(quote => d.staffOwns(quote,user))
+    } : await d.salesCrmView(store,user,inventoryStore || undefined);
+    if (!visible.projects.some(entry => entry.id === project.id)) return d.send(res,404,{error:'Project not found'});
     const w = project.workspace || {}, editable = key(user.role) === 'admin' || d.salesProjectAssignedTo(project,user);
-    const order = visible.orderBook.find(o => o.id === w.orderId || project.orderBookNo && key(o.orderNo) === key(project.orderBookNo) || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer));
+    // Access to this project is checked above; its linked payment details remain
+    // visible even when the order is assigned to another sales person.
+    const order = store.orderBook.find(o => project.orderBookNo && key(o.orderNo) === key(project.orderBookNo)
+      || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer))
+      || (!project.orderBookNo && w.orderId ? store.orderBook.find(o => o.id === w.orderId && key(o.customer) === key(project.customer)) : null);
     if(req.method==='GET'&&part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:{quotations,selections},editable});}
     if(req.method==='GET'&&part.startsWith('attachment/')){
       const [,kind,id]=part.split('/'),file=kind==='invoice'?order?.invoices?.find(file=>file.id===decodeURIComponent(id||'')):kind==='po'?order?.po:null;

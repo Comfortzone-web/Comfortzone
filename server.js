@@ -1781,10 +1781,13 @@ function createOrderBook(body, user, users = []) {
       }, store);
       if (item.projectNo) {
         const project = store.projects.find(entry => cleanCell(entry.projectNo || entry.projectId).toLowerCase() === item.projectNo.toLowerCase());
+        if (isStaff(user) && (!project || !salesProjectAssignedTo(project, user))) return { status: 403, error: 'Select a project assigned to your login.' };
         if (project) {
           if (cleanCell(project.customer).toLowerCase() !== cleanCell(item.customer).toLowerCase()) return { status: 400, error: "Project and order must have the same customer." };
           if (project.orderBookNo && cleanCell(project.orderBookNo).toLowerCase() !== item.orderNo.toLowerCase()) return { status: 409, error: `Project No. ${item.projectNo} is already linked to another order.` };
           project.orderBookNo = item.orderNo;
+          project.workspace ||= {};
+          project.workspace.orderId = item.id;
           project.division = item.division;
           syncSalesProjectDeliveryStatus(store, project, item, true);
         }
@@ -4665,7 +4668,6 @@ async function handleApi(req, res) {
       if (!previous) return send(res, 404, { error: "Order not found. Refresh the Order Book and try again." });
       if(!isAdmin(user)){
         if(Object.prototype.hasOwnProperty.call(rawItem,'orderNo')&&cleanCell(rawItem.orderNo)!==cleanCell(previous.orderNo))return send(res,403,{error:'Only Admin can change Orderbook No.'});
-        if(Object.prototype.hasOwnProperty.call(rawItem,'projectNo')&&cleanCell(rawItem.projectNo)!==cleanCell(previous.projectNo))return send(res,403,{error:'Only Admin can change Project No.'});
         rawItem={...rawItem,orderNo:previous.orderNo};
       }
       const duplicate = store.orderBook.some(entry => entry.id !== previous.id
@@ -4726,7 +4728,6 @@ async function handleApi(req, res) {
     if(collection==='projects'&&!isAdmin(user)){
       const previous=store.projects.find(x=>x.id===rawItem.id);
       const number=previous?cleanCell(previous.projectNo||previous.projectId):store.settings.nextProjectNo;
-      if(previous&&Object.prototype.hasOwnProperty.call(rawItem,'orderBookNo')&&cleanCell(rawItem.orderBookNo)!==cleanCell(previous.orderBookNo))return send(res,403,{error:'Only Admin can change Orderbook No.'});
       if(previous&&['projectNo','projectId','no'].some(key=>Object.prototype.hasOwnProperty.call(rawItem,key)&&cleanCell(rawItem[key])!==number))return send(res,403,{error:'Only Admin can change Project No.'});
       rawItem={...rawItem,projectNo:number,projectId:number,no:number};
     }
@@ -4767,16 +4768,21 @@ async function handleApi(req, res) {
       const previous = store.orderBook.find(order => order.id === item.id);
       if(previous&&require('./project-workspace').receivedRowsChanged(previous,item))return send(res,400,{error:'Received rows are locked. Change status to Pending to edit other fields.'});
       const linkedProject = item.projectNo ? store.projects.find(project => cleanCell(project.projectNo || project.projectId).toLowerCase() === item.projectNo.toLowerCase()) : null;
+      if (isStaff(user) && cleanCell(item.projectNo).toLowerCase() !== cleanCell(previous?.projectNo).toLowerCase()
+        && item.projectNo && (!linkedProject || !salesProjectAssignedTo(linkedProject, user))) return send(res, 403, { error: 'Select a project assigned to your login.' });
       if (linkedProject && cleanCell(linkedProject.customer).toLowerCase() !== cleanCell(item.customer).toLowerCase()) return send(res, 400, { error: "Project and order must have the same customer." });
       if (linkedProject && linkedProject.orderBookNo && cleanCell(linkedProject.orderBookNo).toLowerCase() !== cleanCell(previous?.orderNo).toLowerCase()) return send(res, 409, { error: `Project No. ${item.projectNo} is already linked to another order.` });
       for (const project of store.projects) {
         if (previous?.orderNo && project !== linkedProject && cleanCell(project.orderBookNo).toLowerCase() === cleanCell(previous.orderNo).toLowerCase()) {
           project.orderBookNo = "";
+          if (project.workspace?.orderId === previous.id) project.workspace.orderId = "";
           syncSalesProjectDeliveryStatus(store, project);
         }
       }
       if (linkedProject) {
         linkedProject.orderBookNo = item.orderNo;
+        linkedProject.workspace ||= {};
+        linkedProject.workspace.orderId = item.id;
         linkedProject.division = item.division;
         syncSalesProjectDeliveryStatus(store, linkedProject, item, true);
       }
@@ -4840,6 +4846,8 @@ async function handleApi(req, res) {
       item.salesPersons = assignees.map(entry => entry.name);
       const selectedOrder = item.orderBookNo ? store.orderBook.find(order => cleanCell(order.orderNo).toLowerCase() === item.orderBookNo.toLowerCase()) : null;
       if (item.orderBookNo && !selectedOrder) return send(res, 400, { error: "Select an existing Orderbook No." });
+      if (isStaff(user) && cleanCell(item.orderBookNo).toLowerCase() !== cleanCell(existingProject?.orderBookNo).toLowerCase()
+        && selectedOrder && !staffOwnsOrder(selectedOrder, user)) return send(res, 403, { error: 'Select an order assigned to your login.' });
       if (selectedOrder && store.projects.some(project => project.id !== item.id && cleanCell(project.orderBookNo).toLowerCase() === item.orderBookNo.toLowerCase())) return send(res, 409, { error: `Order ${item.orderBookNo} is already linked to another project.` });
       if (selectedOrder && cleanCell(selectedOrder.customer).toLowerCase() !== cleanCell(item.customer).toLowerCase()) return send(res, 400, { error: "Project and order must have the same customer." });
       if (selectedOrder && selectedOrder.projectNo && cleanCell(selectedOrder.projectNo).toLowerCase() !== item.projectNo.toLowerCase()) return send(res, 409, { error: `Order ${selectedOrder.orderNo} is already linked to another project.` });
@@ -4850,6 +4858,8 @@ async function handleApi(req, res) {
         selectedOrder.projectNo = item.projectNo;
         selectedOrder.division = item.division;
       }
+      item.workspace ||= {};
+      item.workspace.orderId = selectedOrder?.id || "";
       syncSalesProjectDeliveryStatus(store, item, selectedOrder, true);
       const boqModels = new Set((item.boq || []).map(row => inventoryNorm(row.model || row.modelNo)).filter(Boolean));
       for (const upload of item.directDeliveryUploads || []) {

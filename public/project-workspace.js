@@ -111,7 +111,7 @@
       return `${progress}<section class="pw-card pw-preview-card"><h3>${icon('package')}${tab === 'boq' ? 'BOQ (Bill of Quantities)' : 'Project BOQ Items'}</h3>${table(tab === 'boq' ? ['S.No.', 'Model', 'BOQ', 'Delivered Qty', 'Pending Qty', 'Stock'] : ['S.No.', 'Model', 'BOQ'], rows)}</section>`;
     }
     if (tab === 'order') {
-      const order = projectOrders(project)[0];
+      const order = projectOrders(project)[0] || project.linkedOrderPayment;
       return `${progress}<section class="pw-card pw-preview-card"><h3>${icon('file-text')}Order Book</h3>${order ? `<div class="pw-kpis three">${card('Order No.', E(order.orderNo || '—'))}${card('Order Value', money(order.orderValue))}${card('Received', money(order.paymentReceived), 'circle-check', 'green')}</div>` : '<p class="pw-muted">No linked order is available in the current project list.</p>'}</section>`;
     }
     const uploads = project.directDeliveryUploads || [];
