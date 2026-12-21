@@ -3873,7 +3873,7 @@ function salesProjectDirectDeliverySection(project = {}) {
         </div>
       </div>
       <div class="sales-project-direct-uploaded">
-        <div class="sales-project-direct-uploaded-heading"><h4>Uploaded Information</h4><span class="sales-project-direct-download-status hidden" data-project-direct-download-status role="status"><i class="po-upload-spinner" aria-hidden="true"></i>Downloading...</span></div>
+        <div class="sales-project-direct-uploaded-heading"><h4>Uploaded Information <span class="payment-reading-spinner" data-project-direct-saving role="status" aria-label="Saving delivery note" hidden></span></h4><span class="sales-project-direct-download-status hidden" data-project-direct-download-status role="status"><i class="po-upload-spinner" aria-hidden="true"></i>Downloading...</span></div>
         <table class="sales-project-direct-table">
           <thead><tr><th>Date</th><th>Delivery Note No.</th><th>Total Quantity</th><th>Actions</th></tr></thead>
           <tbody data-project-direct-uploaded-body>
@@ -4439,6 +4439,7 @@ function salesProjectRefreshDirectOolMatch(modal){
 }
 
 function openSalesProjectDirectEditor(modal, uploadId) {
+  if (modal._directEditSaving) return;
   const upload = (modal._directDeliveryUploads || []).find(item => (item.uploadId || item.id) === uploadId);
   if (!upload) return;
   for(const old of modal.querySelectorAll('[data-project-direct-editor],[data-project-recorded-editor]')){old.hidden=true;old.innerHTML='';}
@@ -4456,9 +4457,10 @@ function openSalesProjectDirectEditor(modal, uploadId) {
 }
 
 async function saveSalesProjectDirectEdit(modal, project) {
-  if (norm(currentUser?.role) !== "ADMIN") return;
+  if (norm(currentUser?.role) !== "ADMIN" || modal._directEditSaving) return;
   const editor = modal._activeDirectEditor || modal.querySelector("[data-project-direct-editor]");
   const uploadId = editor?.dataset.editUploadId;
+  if (!editor || !uploadId) return;
   const date = editor.querySelector("[data-edit-direct-date]")?.value;
   const deliveryNoteNo = editor.querySelector("[data-edit-direct-no]")?.value.trim();
   const lines = [...editor.querySelectorAll("[data-project-direct-edit-line]")].map(row => ({
@@ -4469,6 +4471,15 @@ async function saveSalesProjectDirectEdit(modal, project) {
   })).filter(line => line.modelNo || line.quantity);
   if (!date || !deliveryNoteNo || !lines.length || lines.some(line => !line.modelNo || !Number.isInteger(line.quantity) || line.quantity <= 0)) return toast("Enter a date, delivery note number, and valid model quantities.");
   const button = editor.querySelector("[data-save-project-direct-edit]");
+  const previousUploads = structuredClone(modal._directDeliveryUploads || []);
+  modal._directEditSaving = true;
+  editor.hidden = true;
+  modal._directDeliveryUploads = previousUploads.map(upload => (upload.uploadId || upload.id) === uploadId ? {...upload,date:formatSalesDateInput(date),deliveryNoteNo,lines,totalQuantity:lines.reduce((total,line)=>total+line.quantity,0)} : upload);
+  salesProjectRenderDirectUploads(modal, project);
+  const spinner = modal.querySelector('[data-project-direct-saving]');
+  if (spinner) spinner.hidden = false;
+  const controls = [...modal.querySelectorAll('.sales-project-direct-delivery button,.sales-project-direct-delivery input,[data-save-project-drawer]')].map(control=>({control,disabled:control.disabled}));
+  controls.forEach(({control})=>control.disabled=true);
   button.disabled = true;
   try {
     salesCrmState = await api(`/api/sales-crm/projects/${encodeURIComponent(project.id)}/direct-delivery/uploads/${encodeURIComponent(uploadId)}`, { method: "PATCH", body: JSON.stringify({ date: formatSalesDateInput(date), deliveryNoteNo, lines }) });
@@ -4483,8 +4494,18 @@ async function saveSalesProjectDirectEdit(modal, project) {
     });
     window.dispatchEvent(new Event("recorded-deliveries-updated"));
     toast("Delivery note updated");
-  } catch (error) { toast(error.message || "Could not update delivery note"); }
-  finally { button.disabled = false; }
+  } catch (error) {
+    modal._directDeliveryUploads = previousUploads;
+    salesProjectRenderDirectUploads(modal, project);
+    if (modal.isConnected) { editor.hidden = false; editor.scrollIntoView({block:'nearest'}); }
+    toast(error.message || "Could not update delivery note. Your edits are ready to retry.");
+  }
+  finally {
+    modal._directEditSaving = false;
+    if (spinner) spinner.hidden = true;
+    controls.forEach(({control,disabled})=>control.disabled=disabled);
+    button.disabled = false;
+  }
 }
 
 function clearSalesProjectDirectDelivery(modal) {

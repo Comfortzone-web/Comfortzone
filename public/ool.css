@@ -361,3 +361,5 @@
 .rd-dialog .rd-editor-table-wrap{padding-right:0;overflow-x:auto}.rd-dialog .rd-editor-table-wrap .rd-materials{margin-right:0;min-width:900px}
 .rd-dialog .rd-materials th:nth-child(2){width:20%!important}.rd-dialog .rd-materials th:nth-child(4){width:13%!important}.rd-dialog .rd-materials th:nth-child(5){width:16%!important}.rd-dialog .rd-materials th:nth-child(6){width:11%!important}.rd-dialog .rd-materials th:nth-child(7){width:10%!important}.rd-dialog .rd-materials th:nth-child(8){width:11%!important}.rd-dialog .rd-materials th:nth-child(9){width:7%!important}
 .rd-dialog .rd-row-actions-cell{white-space:nowrap;padding:4px}.rd-dialog .rd-price-actions{position:static;transform:none;display:flex;align-items:center;justify-content:center;gap:3px}.rd-dialog .rd-materials .rd-price-actions button{min-height:25px;padding:3px 5px;font-size:10px}.rd-dialog .rd-price-actions [data-rd-remove]{color:#cf2938}
+
+.rd-dialog .rd-upload a.rd-file-download[aria-disabled="true"]{opacity:.6;cursor:wait}
