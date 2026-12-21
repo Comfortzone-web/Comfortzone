@@ -242,6 +242,23 @@ test('project tabs load without rebuilding the full Sales Desk view',async()=>{
  assert.equal((await f.call('order',null,{id:'denied',role:'Staff'})).status,404);
 });
 
+test('Payments sends attachment metadata without embedded files and reuses the loaded Sales store',async()=>{
+ const f=fixture(),fileData='data:application/pdf;base64,'+'A'.repeat(2000);
+ f.store().orderBook[0].invoices=[{id:'invoice-1',invoiceNo:'INV-1',fileName:'invoice.pdf',fileData}];
+ f.store().orderBook[0].po={fileName:'order.pdf',fileData};
+ let reusedStore=false;
+ f.deps.listProjects=async(_query,_hidden,_user,_users,store)=>{reusedStore=!!store;return [];};
+ const result=await f.call('order');
+ assert.equal(result.status,200);
+ assert.equal(reusedStore,true);
+ assert.equal(result.body.order.invoices[0].fileData,undefined);
+ assert.equal(result.body.order.invoices[0].hasAttachment,true);
+ assert.match(result.body.order.invoices[0].attachmentUrl,/attachment\/invoice\/invoice-1$/);
+ assert.equal(result.body.order.po.fileData,undefined);
+ assert.equal(result.body.order.po.hasAttachment,true);
+ assert.equal(JSON.stringify(result.body).includes(fileData),false);
+});
+
 test('payments reads skip inventory and costing work and writes return updated shared data',async()=>{
  const f=fixture();f.deps.readInventory=async()=>{throw Error('Inventory must not load for payments');};f.deps.readCostingSheets=async()=>{throw Error('Costing must not load for payments');};
  assert.equal((await f.call('order')).status,200);
@@ -306,7 +323,7 @@ test('bundle loads all four sections with one shared read of each source and no 
  f.store().orderBook[0].invoices=[{id:'invoice',fileName:'synthetic.pdf',fileData:'data:application/pdf;base64,U1lOVEhFVElD',invoiceNo:'INV'}];
  f.store().orderBook[0].po={fileName:'synthetic-po.pdf',fileData:'data:application/pdf;base64,U1lOVEhFVElD'};
  const bundle=await f.call('bundle');assert.equal(bundle.status,200);assert.deepEqual(Object.keys(bundle.body.sections).sort(),['boq','costing','documents','order']);
- assert.deepEqual(counts,{readSalesCrm:1,salesCrmView:1,readCostingSheets:1,readInventory:1});
+ assert.deepEqual(counts,{readSalesCrm:1,readCostingSheets:1,readInventory:1});
  assert.equal(bundle.body.sections.boq.rows[0].delivered,1);assert.equal(bundle.body.sections.costing.totalCost,200);
  const invoice=bundle.body.sections.order.order.invoices[0];assert.equal(invoice.hasAttachment,true);assert.ok(invoice.attachmentUrl.includes('/attachment/invoice/'));
  assert.equal(JSON.stringify(bundle.body).includes('U1lOVEhFVElD'),false);assert.equal(JSON.stringify(bundle.body).includes('fileData'),false);

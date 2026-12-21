@@ -57,7 +57,7 @@ function createProjectWorkspace(d) {
       if(order?.selectionNo)usedSelections.add('no:'+key(order.selectionNo));
     }
     const quotations=visible.quotations.filter(q=>(q.no||q.quotationNo)&&key(q.customer)===key(project.customer)&&(!q.salesProjectId||q.salesProjectId===project.id)&&!usedQuotes.has('id:'+q.id)&&!usedQuotes.has('no:'+key(q.no||q.quotationNo)));
-    const workflows=d.listProjects?await d.listProjects('',false,user):[];
+    const workflows=d.listProjects?await d.listProjects('',false,user,[],store):[];
     const selections=workflows.filter(p=>key(p.customer)===key(project.customer)&&p.selectionNumber&&!usedSelections.has('id:'+p.id)&&!usedSelections.has('no:'+key(p.selectionNumber))).map(p=>({id:p.id,no:p.selectionNumber,project:p.project||p.title||''}));
     for(const q of quotations){const no=q.dxSelectionNumber||q.selectionNo;if(no&&!usedSelections.has('no:'+key(no))&&!selections.some(p=>key(p.no)===key(no)))selections.push({id:'',no,project:q.project||''});}
     return {usedQuotes,usedSelections,quotations:quotations.map(q=>({id:q.id,no:q.no||q.quotationNo,project:q.project||'',selectionNo:q.dxSelectionNumber||q.selectionNo||''})),selections};
@@ -66,7 +66,7 @@ function createProjectWorkspace(d) {
     const match = url.pathname.match(/^\/api\/project-workspace\/([^/]+)(?:\/(.*))?$/);
     if (!match) return;
     const part = match[2] || 'overview';
-    const fastSection = req.method === 'GET' && ['boq', 'costing', 'order', 'documents'].includes(part);
+    const fastSection = req.method === 'GET' && ['boq', 'costing', 'order', 'documents', 'bundle'].includes(part);
     const inventoryNeeded = ['boq', 'bundle', 'overview', 'documents'].includes(part);
     const [store, inventoryStore] = await Promise.all([d.readSalesCrm(), inventoryNeeded ? d.readInventory() : Promise.resolve(null)]);
     const project = store.projects.find(p => p.id === decodeURIComponent(match[1]));
@@ -82,7 +82,14 @@ function createProjectWorkspace(d) {
     const order = store.orderBook.find(o => project.orderBookNo && key(o.orderNo) === key(project.orderBookNo)
       || key(o.projectNo) && key(o.projectNo) === key(project.projectNo) && key(o.customer) === key(project.customer))
       || (!project.orderBookNo && w.orderId ? store.orderBook.find(o => o.id === w.orderId && key(o.customer) === key(project.customer)) : null);
-    if(req.method==='GET'&&part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:order?{...order,paymentReceived:received(order)}:null,references:{quotations,selections},editable});}
+    const orderMetadata=()=>{
+      if(!order)return null;
+      const metadata={...order,paymentReceived:received(order)};
+      metadata.invoices=(order.invoices||[]).map(({fileData,...invoice})=>({...invoice,hasAttachment:!!fileData,attachmentUrl:fileData?'/api/project-workspace/'+project.id+'/attachment/invoice/'+encodeURIComponent(invoice.id):undefined}));
+      if(order.po){const {fileData,...po}=order.po;metadata.po={...po,hasAttachment:!!fileData};}
+      return metadata;
+    };
+    if(req.method==='GET'&&part==='order'){const {quotations,selections}=await referenceOptions(project,visible,user,store);return d.send(res,200,{order:orderMetadata(),references:{quotations,selections},editable});}
     if(req.method==='GET'&&part.startsWith('attachment/')){
       const [,kind,id]=part.split('/'),file=kind==='invoice'?order?.invoices?.find(file=>file.id===decodeURIComponent(id||'')):kind==='po'?order?.po:null;
       const data=String(file?.fileData||''),match=data.match(/^data:([^;,]*)(;base64)?,([\s\S]*)$/);
@@ -154,8 +161,7 @@ function createProjectWorkspace(d) {
       if(!bundleErrors.costing)sections.costing={rows,totalCost,totalSale,totalOverride:totalOverride??null,margin:totalCost==null||totalSale==null?null:margin(totalSale,totalCost),sheetId:sheet?.id,editable};
       if(!bundleErrors.order){
         const {quotations,selections}=sharedReferences;
-        const metadataOrder=order?{...order,paymentReceived:received(order)}:null;
-        if(metadataOrder){metadataOrder.invoices=(order.invoices||[]).map(({fileData,...invoice})=>({...invoice,hasAttachment:!!fileData,attachmentUrl:fileData?'/api/project-workspace/'+project.id+'/attachment/invoice/'+encodeURIComponent(invoice.id):undefined}));if(order.po){const {fileData,...po}=order.po;metadataOrder.po={...po,hasAttachment:!!fileData};}}
+        const metadataOrder=orderMetadata();
         sections.order={order:metadataOrder,references:{quotations,selections},editable};
       }
       if(!bundleErrors.documents)sections.documents={documents:docs.map(({data,...file})=>file)};

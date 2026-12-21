@@ -7,6 +7,7 @@
   const cats=['Quotation','Selection Sheet','BOQ','Costing Sheet','Purchase Order','Delivery Note','Invoice','Drawings','Other Documents'];
   const tabs=[['boq','BOQ','list'],['costing','Costing','clipboard-list'],['order','Payments','file-text'],['documents','Documents','file-text']];
   const cacheKey=part=>`${S.id}:${part}`;
+  const userScope=()=>JSON.stringify([currentUser?.id,currentUser?.role,currentUser?.specialAccess,appSettings?.specialAccess]);
   const request=(part,options)=>api(`/api/project-workspace/${encodeURIComponent(S.id)}/${part}`,options);
   const paint=()=>{if(salesProjectMode==='overview'){const top=document.querySelector('.pw-projects')?.scrollTop||0;renderSalesDesk();const list=document.querySelector('.pw-projects');if(list)list.scrollTop=top;}};
   const loadVersions=new Map(),fingerprintCache=new WeakMap();
@@ -22,20 +23,33 @@
     const drafts=(current?.payments||[]).filter(row=>row.isDraft&&!(incoming.payments||[]).some(saved=>saved.id===row.id));
     return drafts.length?{...incoming,payments:[...(incoming.payments||[]),...drafts]}:incoming;
   }
-  const staleSections=new Set(),sectionTimes=new Map(),rowWrites=new Map();
+  const staleSections=new Set(),sectionTimes=new Map(),rowWrites=new Map(),bundleLoading=new Map();
   const sectionNames=['boq','costing','order','documents'];
+  const sectionFresh=(id,part)=>Date.now()-(sectionTimes.get(id+':'+part)||0)<30000;
   let warmTimer;
-  function warmOtherSections(id,userId,version){
+  function warmOtherSections(id,scope,version){
     clearTimeout(warmTimer);
     warmTimer=setTimeout(()=>{
-      if(S.id!==id||currentUser?.id!==userId||(loadVersions.get(id)||0)!==version||salesProjectMode!=='overview')return;
-      for(const part of sectionNames){
-        const key=id+':'+part;
-        if(part!==S.tab&&!S.cache.has(key)&&!S.errors.has(key))load(part,false,id);
-      }
+      if(S.id!==id||userScope()!==scope||(loadVersions.get(id)||0)!==version||salesProjectMode!=='overview'||bundleLoading.get(id)===version)return;
+      const parts=sectionNames.filter(part=>part!==S.tab&&(!S.cache.has(id+':'+part)||staleSections.has(id+':'+part)||!sectionFresh(id,part))&&!S.errors.has(id+':'+part)&&S.loading.get(id+':'+part)!==version);
+      if(!parts.length)return;
+      bundleLoading.set(id,version);
+      for(const part of parts)S.loading.set(id+':'+part,version);
+      api(`/api/project-workspace/${encodeURIComponent(id)}/bundle`).then(result=>{
+        if(userScope()!==scope||(loadVersions.get(id)||0)!==version)return;
+        for(const part of parts)if(result.sections?.[part])applySection(id,part,result.sections[part]);
+      }).catch(()=>{/* An opened tab retries its own request if prefetch fails. */}).finally(()=>{
+        if(userScope()!==scope)return;
+        if(bundleLoading.get(id)===version)bundleLoading.delete(id);
+        for(const part of parts)if(S.loading.get(id+':'+part)===version)S.loading.delete(id+':'+part);
+        if(S.id===id&&userScope()===scope){
+          if(!S.cache.has(cacheKey(S.tab))&&!S.errors.has(cacheKey(S.tab)))load(S.tab,true,id,false);
+          if(!editingWorkspace())paint();
+        }
+      });
     },120);
   }
-  function cacheSection(id,part,data){const k=id+':'+part;S.cache.set(k,data);staleSections.delete(k);S.errors.delete(k);}
+  function cacheSection(id,part,data){const k=id+':'+part;S.cache.set(k,data);sectionTimes.set(k,Date.now());staleSections.delete(k);S.errors.delete(k);}
   function markStale(id,parts){for(const part of parts)staleSections.add(id+':'+part);}
   function applySection(id,part,data){
     const k=id+':'+part,save=part==='costing'?costingSaves.get(id):part==='order'?referenceSaves.get(id):null;
@@ -44,18 +58,22 @@
     cacheSection(id,part,save?.dirty?save.view:data);
   }
   function sectionError(id,part,message){
-    const k=id+':'+part;staleSections.delete(k);S.errors.set(k,message);
-    if(/access|not found|sign in|unauthoriz|forbidden/i.test(message))S.cache.delete(k);
+    const k=id+':'+part,denied=/access|not found|sign in|unauthoriz|forbidden/i.test(message);
+    staleSections.delete(k);
+    if(!denied&&S.cache.has(k)){sectionTimes.set(k,Date.now());return;}
+    S.errors.set(k,message);
+    if(denied)S.cache.delete(k);
   }
   function editingWorkspace(){return !!document.activeElement?.closest('.pw-content input,.pw-content select');}
-  function load(part,refresh=false,id=S.id){
-    const k=id+':'+part,userId=currentUser?.id,version=loadVersions.get(id)||0;
+  function load(part,refresh=false,id=S.id,startWarm=true){
+    const k=id+':'+part,scope=userScope(),userId=currentUser?.id,version=loadVersions.get(id)||0;
     if(part==='order'&&rowWrites.get(userId+':'+id)?.size)return;
     if(!refresh&&S.cache.has(k)||S.loading.get(k)===version)return;
     S.loading.set(k,version);
-    api(`/api/project-workspace/${encodeURIComponent(id)}/${part}`).then(data=>{if(currentUser?.id===userId&&(loadVersions.get(id)||0)===version){applySection(id,part,data);sectionTimes.set(id,Date.now());if(S.id===id&&S.tab===part)warmOtherSections(id,userId,version);}})
-      .catch(error=>{if(currentUser?.id===userId&&(loadVersions.get(id)||0)===version)sectionError(id,part,error.message);})
-      .finally(()=>{if(S.loading.get(k)===version)S.loading.delete(k);if(S.id===id&&S.tab===part&&currentUser?.id===userId&&!editingWorkspace())paint();});
+    api(`/api/project-workspace/${encodeURIComponent(id)}/${part}`).then(data=>{if(userScope()===scope&&(loadVersions.get(id)||0)===version)applySection(id,part,data);})
+      .catch(error=>{if(userScope()===scope&&(loadVersions.get(id)||0)===version)sectionError(id,part,error.message);})
+      .finally(()=>{if(userScope()!==scope)return;if(S.loading.get(k)===version)S.loading.delete(k);if(S.id===id&&S.tab===part&&!editingWorkspace())paint();});
+    if(startWarm&&S.id===id)warmOtherSections(id,scope,version);
   }
   function invalidate(parts=sectionNames){
     loadVersions.set(S.id,(loadVersions.get(S.id)||0)+1);markStale(S.id,parts);
@@ -193,7 +211,7 @@
     </section><section class="pw-card pw-payments"><h3>Payment Register${invoiceUploads.has(S.id)?'<span class="payment-reading-spinner" role="status" aria-label="Reading invoice"></span>':''}<span class="pw-right">${btn('+ Add Payment','payment')}${btn('Upload Invoice','invoice',invoiceUploads.has(S.id)||!d.editable?'disabled':'')}</span></h3>${o.paymentTrackingVersion!==2&&Number(o.paymentReceived)>0?`<p class="pw-muted">Previously recorded receipts: ${money(o.paymentReceived)}</p>`:o.legacyPaymentReceived?`<p class="pw-muted">Preserved historical receipts: ${money(o.legacyPaymentReceived)}</p>`:''}${table(['Date','Payment (AED)','Invoice No.','Status','Remarks'],(o.payments||[]).map(p=>paymentRow(p,'payment',d.editable)).join('')+(o.invoices||[]).map(i=>paymentRow(i,'invoice',d.editable)).join(''))}</section>`;
   }
   function documents(d){const rows=d.documents.filter(f=>(!S.category||f.category===S.category)&&String(f.name).toLowerCase().includes(S.docSearch.toLowerCase()));return `<section class="pw-card"><div class="pw-doc-toolbar"><h3>${icon('file-text')}Project Documents</h3><div class="pw-doc-filters"><input aria-label="Search Documents" placeholder="Search Documents…" data-pw-search-doc value="${E(S.docSearch)}"><select aria-label="Document category" data-pw-category><option value="">All Categories</option>${cats.map(c=>`<option ${S.category===c?'selected':''}>${c}</option>`).join('')}</select>${btn('Upload Files','upload')}</div></div>${table(['','File Name','Category','Uploaded On','Size','Uploaded By','Actions'],rows.map(f=>`<tr><td><input type="checkbox" aria-label="Select ${E(f.name)}" data-pw-doc-select="${E(f.id)}"></td><td>${icon(/\.(png|jpe?g)$/i.test(f.name)?'image':'file-text')}<span class="pw-file-type">${E(String(f.name).split('.').length>1?String(f.name).split('.').pop().toUpperCase():'FILE')}</span>${btn(E(f.name),'doc-open',`data-id="${E(f.id)}"`)}</td><td><span class="pw-category">${E(f.category)}</span></td><td>${E(formatInventoryDate(f.date)||'—')}</td><td>${f.size?(f.size/1024).toFixed(0)+' KB':'—'}</td><td>${E(f.uploadedBy||'—')}</td><td><details><summary aria-label="Document actions">•••</summary><div>${[['Preview / Open','doc-open'],['Download','doc-download'],['Rename','doc-edit'],['Change Category','doc-edit'],['Remove Project Link','doc-remove']].map(([a,b])=>btn(a,b,`data-id="${E(f.id)}"`)).join('')}</div></details></td></tr>`).join(''))}${btn('Download Selected','docs-download')}</section>`;}
-  function render(){if(S.user!==currentUser?.id){clearTimeout(warmTimer);for(const save of [...costingSaves.values(),...referenceSaves.values()])clearTimeout(save.timer);costingSaves.clear();referenceSaves.clear();S.cache.clear();S.loading.clear();staleSections.clear();sectionTimes.clear();loadVersions.clear();S.id='';S.user=currentUser?.id;}let projects=(salesData().projects||[]).filter(p=>(S.filter==='all'||S.filter==='completed'&&salesProjectStatus(p)==='Completed'||S.filter==='ongoing'&&salesProjectStatus(p)!=='Completed')&&[p.name,p.customer,salesProjectNo(p),p.location].join(' ').toLowerCase().includes((S.search||salesSearchQuery).toLowerCase()));if(!projects.some(p=>p.id===S.id)){S.id=projects[0]?.id||'';S.tab='boq';}const p=projects.find(p=>p.id===S.id);if(p){const fingerprint=projectFingerprint(p);if(S.fingerprints.get(p.id)!==fingerprint){invalidate();S.fingerprints.set(p.id,fingerprint);}}const pages=Math.max(1,Math.ceil(projects.length/10));S.page=Math.min(S.page,pages);const k=cacheKey(S.tab),data=S.cache.get(k);if(p&&sectionTimes.has(p.id)&&Date.now()-sectionTimes.get(p.id)>30000&&!editingWorkspace())markStale(p.id,[S.tab]);if(p&&!S.errors.has(k)&&(!data||staleSections.has(k)))load(S.tab,true);const contents=data?({boq,costing,order,documents}[S.tab])(data):S.errors.has(k)?`<div class="pw-empty">${E(S.errors.get(k))}${btn('Retry','retry')}</div>`:projectPreview(p,S.tab);
+  function render(){if(S.user!==userScope()){clearTimeout(warmTimer);for(const save of [...costingSaves.values(),...referenceSaves.values()])clearTimeout(save.timer);costingSaves.clear();referenceSaves.clear();S.cache.clear();S.loading.clear();staleSections.clear();sectionTimes.clear();bundleLoading.clear();loadVersions.clear();S.id='';S.user=userScope();}let projects=(salesData().projects||[]).filter(p=>(S.filter==='all'||S.filter==='completed'&&salesProjectStatus(p)==='Completed'||S.filter==='ongoing'&&salesProjectStatus(p)!=='Completed')&&[p.name,p.customer,salesProjectNo(p),p.location].join(' ').toLowerCase().includes((S.search||salesSearchQuery).toLowerCase()));if(!projects.some(p=>p.id===S.id)){S.id=projects[0]?.id||'';S.tab='boq';}const p=projects.find(p=>p.id===S.id);if(p){const fingerprint=projectFingerprint(p);if(S.fingerprints.get(p.id)!==fingerprint){invalidate();S.fingerprints.set(p.id,fingerprint);}}const pages=Math.max(1,Math.ceil(projects.length/10));S.page=Math.min(S.page,pages);const k=cacheKey(S.tab),data=S.cache.get(k);if(p&&data&&!sectionFresh(p.id,S.tab)&&!editingWorkspace())markStale(p.id,[S.tab]);if(p&&!S.errors.has(k)&&(!data||staleSections.has(k)))load(S.tab,true);const contents=data?({boq,costing,order,documents}[S.tab])(data):S.errors.has(k)?`<div class="pw-empty">${E(S.errors.get(k))}${btn('Retry','retry')}</div>`:projectPreview(p,S.tab);
     return `<div class="pw-workspace"><aside class="pw-sidebar"><div class="pw-filter-tabs">${[['all','All Projects'],['ongoing','Ongoing'],['completed','Completed']].map(([id,label])=>btn(`${label} <b>${(salesData().projects||[]).filter(p=>id==='all'||(salesProjectStatus(p)==='Completed')===(id==='completed')).length}</b>`,'filter',`data-filter="${id}" class="${id===S.filter?'active':''}"`)).join('')}</div><div class="pw-search"><input data-pw-search placeholder="Search project…" value="${E(S.search)}" aria-label="Search project">${btn(icon('filter'),'filters','title="Filter projects"')}</div><div class="pw-projects">${projects.slice((S.page-1)*10,S.page*10).map(p=>btn(`<strong>${E(p.name||salesProjectNo(p))}</strong><small>${E(p.customer)}</small><div><b>#${E(salesProjectNo(p))}</b>${salesProjectStatusHtml(p)}</div>`,'project',`data-id="${E(p.id)}" class="pw-project ${S.id===p.id?'selected':''}"`)).join('')||'<div class="pw-empty">No projects found.</div>'}</div><footer>${btn('‹','page',`data-page="${S.page-1}" ${S.page===1?'disabled':''}`)}<span>${S.page} / ${pages}</span>${btn('›','page',`data-page="${S.page+1}" ${S.page===pages?'disabled':''}`)}</footer></aside><main class="pw-detail">${p?`<header class="pw-project-head"><div><small>${icon('file-text')}Project #${E(salesProjectNo(p))}</small><h2>${E(p.name)}</h2><p>${E(p.customer)}</p></div><div><small>Sales Person</small><strong>${E(salesProjectPeople(p)||'—')}</strong>${salesProjectStatusHtml(p)}</div></header><nav class="pw-tabs">${tabs.map(([id,name,i])=>btn(`${icon(i)}${name}`,'tab',`data-tab="${id}" class="${S.tab===id?'active':''}"`)).join('')}</nav><div class="pw-content" aria-busy="${!data}">${data&&S.errors.has(k)?`<div class="pw-refresh-error" role="status">Could not refresh. Showing saved data. ${btn('Retry','retry')}</div>`:''}${contents}</div>`:'<div class="pw-empty">Select a project to view its workspace.</div>'}</main></div>`;
   }
   function dialog(title,html,save){document.querySelector('[data-pw-modal]')?.remove();const shell=document.createElement('div');shell.className='pw-backdrop';shell.dataset.pwModal='';shell.innerHTML=`<form class="pw-dialog"><h2>${title}</h2><div class="pw-form">${html}</div><p role="alert" class="pw-red"></p><footer><button type="button" data-cancel>Cancel</button><button type="submit" class="primary-button">Save</button></footer></form>`;document.body.appendChild(shell);shell.querySelector('[data-cancel]').onclick=()=>shell.remove();shell.querySelector('form').onsubmit=async e=>{e.preventDefault();const button=shell.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;try{await save(new FormData(e.target));shell.remove();}catch(err){shell.querySelector('[role=alert]').textContent=err.message;}finally{button.disabled=false;}};}
@@ -236,7 +254,7 @@
     if(['project','tab','filter','page'].includes(a)){void flushCosting(S.id);void flushReferences(S.id);}
     if(a==='retry-cost'){await flushCosting(S.id);return;}
     if(a==='retry-references'){await flushReferences(S.id);return;}
-    if(a==='project'){clearTimeout(warmTimer);S.id=id;S.tab='boq';if(Date.now()-(sectionTimes.get(id)||0)>30000)markStale(id,sectionNames);return paint();}if(a==='tab'){S.tab=b.dataset.tab;const userId=currentUser?.id,version=loadVersions.get(S.id)||0;if(S.cache.has(cacheKey(S.tab)))warmOtherSections(S.id,userId,version);return paint();}if(a==='filter'){S.filter=b.dataset.filter;S.page=1;return paint();}if(a==='page'){S.page=Number(b.dataset.page);return paint();}if(a==='retry'){S.errors.delete(cacheKey(S.tab));load(S.tab,true);return paint();}if(a==='filters'){return dialog('Filter Projects',field('Search name, customer or location','query',S.search),async f=>{S.search=f.get('query');S.page=1;paint();});}
+    if(a==='project'){clearTimeout(warmTimer);S.id=id;S.tab='boq';paint();warmOtherSections(id,userScope(),loadVersions.get(id)||0);return;}if(a==='tab'){S.tab=b.dataset.tab;const scope=userScope(),version=loadVersions.get(S.id)||0;if(S.cache.has(cacheKey(S.tab)))warmOtherSections(S.id,scope,version);return paint();}if(a==='filter'){S.filter=b.dataset.filter;S.page=1;return paint();}if(a==='page'){S.page=Number(b.dataset.page);return paint();}if(a==='retry'){S.errors.delete(cacheKey(S.tab));load(S.tab,true);return paint();}if(a==='filters'){return dialog('Filter Projects',field('Search name, customer or location','query',S.search),async f=>{S.search=f.get('query');S.page=1;paint();});}
     if(a==='export'){return downloadBlob(new Blob(['Model,BOQ,Delivered,Pending,Stock\n'+d.rows.map(r=>`"${String(r.model).replace(/"/g,'""')}",${r.qty},${r.delivered},${Math.max(0,r.qty-r.delivered)},${r.stock??0}`).join('\n')],{type:'text/csv'}),'BOQ.csv');}
     if(a==='reference-toggle'){const wrapper=b.closest('[data-pw-reference]');if(wrapper.querySelector('[role=listbox]').hidden)openReference(wrapper,true);else closeReferences();return;}
     if(a==='reference-option'){
@@ -418,7 +436,8 @@
   document.addEventListener('toggle',e=>{if(!e.target.matches('.pw-workspace details')||!e.target.open)return;const panel=e.target.querySelector('div'),r=e.target.getBoundingClientRect();Object.assign(panel.style,{position:'fixed',right:'auto',left:Math.max(12,r.right-panel.offsetWidth)+'px',top:Math.max(12,Math.min(r.bottom+4,innerHeight-panel.offsetHeight-12))+'px'});},true);
   function updateOrder(order){
     for(const [key,view] of S.cache)if(key.endsWith(':order')&&view.order?.id===order.id){
-      view.order=retainPaymentDrafts(view.order,order);markStale(key.slice(0,-6),['documents']);
+      view.order=retainPaymentDrafts(view.order,order);markStale(key.slice(0,-6),['boq','costing','documents']);
+      sectionTimes.set(key,Date.now());
       const save=referenceSaves.get(key.slice(0,-6));
       if(save?.dirty){for(const field of ['quotationNo','selectionNo','supplier'])view.order[field]=save.payload[field];save.view=structuredClone(view);}
     }

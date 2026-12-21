@@ -2259,7 +2259,7 @@ function workflowSalesPerson(project, users = []) {
   return cleanCell(users.find(item => item.id === project.ownerId)?.name || project.salesPerson || project.details?.preparedBy || "");
 }
 
-async function listProjects(query = "", includeHidden = false, user = null, users = []) {
+async function listProjects(query = "", includeHidden = false, user = null, users = [], salesStore = null) {
   const q = query.toLowerCase();
   let projects = [];
   if (USE_SUPABASE) {
@@ -2296,7 +2296,7 @@ async function listProjects(query = "", includeHidden = false, user = null, user
   if (includeHidden) return filtered;
   let quotedProjectIds = new Set();
   try {
-    const sales = await readSalesCrm();
+    const sales = salesStore || await readSalesCrm();
     quotedProjectIds = new Set((sales.quotations || []).map(quote => cleanCell(quote.sourceDxWorkflowId)).filter(Boolean));
   } catch (_) { /* Saved project quotation links remain available if Sales Desk is offline. */ }
   return filtered
