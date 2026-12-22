@@ -875,7 +875,7 @@ function publicSettings(settings, user) {
     ool: {hideDeliveredWithoutPrice:settings.ool?.hideDeliveredWithoutPrice===true},
     salesTargets: settings.salesTargets || [],
     workflowSalesPeople: !user || isAdmin(user) || user?.specialAccess?.workflow === 'edit' ? (settings.users || []).filter(item => isStaff(item) && item.active !== false).map(item => ({ id: item.id, name: item.name })) : [],
-    salesPeople: !user || isAdmin(user) || user?.specialAccess?.sales === 'edit' ? (settings.users || []).filter(item => item.active !== false && (isAdmin(item) || isStaff(item))).map(({ id, name, role, email }) => ({ id, name, role, email })) : [],
+    salesPeople: !user || isAdmin(user) || isStaff(user) || user?.specialAccess?.sales === 'edit' ? (settings.users || []).filter(item => item.active !== false && (isAdmin(item) || isStaff(item))).map(({ id, name, role, email }) => ({ id, name, role, email })) : [],
     users: !user || isAdmin(user) ? (settings.users || []).map(({ passwordHash: _passwordHash, ...entry }) => entry)
       : String(user.role || '').toLowerCase() === 'mts' || user.specialAccess?.projects
         ? (settings.users || []).map(({ id, name, email, role, active }) => ({ id, name, email, role, active })) : []
@@ -989,7 +989,7 @@ function staffNextQuotationNo(user, quotations = []) {
 }
 
 function staffOwns(item, user) {
-  return item?.ownerId === user.id;
+  return require('./sales-document-access').sharedSalesAccess(item,user);
 }
 
 function staffOwnsOrder(item, user) {
@@ -1295,6 +1295,7 @@ function normalizeCostingSheet(input = {}, priceItems = []) {
   return {
     id: cleanCell(input.id || id()),
     ownerId: cleanCell(input.ownerId || ""),
+    salesPersonId:cleanCell(input.salesPersonId||""),createdById:cleanCell(input.createdById||""),createdByName:cleanCell(input.createdByName||""),sharedSalesRecord:input.sharedSalesRecord===true,
     title: cleanCell(input.title || "New Costing"),
     customer: cleanCell(input.customer || ""),
     project: cleanCell(input.project || ""),
@@ -1951,7 +1952,7 @@ async function salesCrmView(store, user, inventoryOverride) {
       nextEnquiryNo: staffNextEnquiryNo(user, store.leads),
       nextQuotationNo: staffNextQuotationNo(user, store.quotations),
       salesTargets: (appSettings.salesTargets || []).filter(entry => entry.userId === user.id),
-      salesPeople: [{ id: user.id, name: user.name, email: user.email }],
+      salesPeople:require('./sales-document-access').activeSalesPeople(appSettings.users),
       orderBookSalesPeople: (appSettings.users || []).filter(entry => entry.active !== false && (isAdmin(entry) || isStaff(entry)))
         .map(({ id, name, role }) => ({ id, name, role }))
     } : { ...store.settings, salesTargets: appSettings.salesTargets || [], salesPeople: appSettings.users.map(({ id, name, email, role, active }) => ({ id, name, email, role, active })) },
@@ -2377,11 +2378,12 @@ function parseMultipart(buffer, contentType) {
 }
 
 async function costingViewResponse(store, user) {
-  const [inventory, sales] = await Promise.all([readInventory(), readSalesCrm()]);
+  const [inventory, sales, settings] = await Promise.all([readInventory(), readSalesCrm(), readSettings()]);
   const normalized = normalizeCostingSheets(store);
   const staff = isStaff(user);
   return {
     ...normalized,
+    salesPeople:require('./sales-document-access').activeSalesPeople(settings.users),
     sheets: staff ? normalized.sheets.filter(item => staffOwns(item, user)) : normalized.sheets,
     activeSheetId: staff && !normalized.sheets.some(item => item.id === normalized.activeSheetId && staffOwns(item, user))
       ? normalized.sheets.find(item => staffOwns(item, user))?.id || "" : normalized.activeSheetId,
@@ -3022,6 +3024,7 @@ function normalizeSalesItem(collection, input, store) {
     const quote = {
       id: base.id,
       ownerId: cleanCell(base.ownerId || ""),
+      salesPersonId:cleanCell(base.salesPersonId||""),createdById:cleanCell(base.createdById||""),createdByName:cleanCell(base.createdByName||""),sharedSalesRecord:base.sharedSalesRecord===true,
       no: quoteNo,
       baseQuotationNo,
       revisionNo,
@@ -4296,8 +4299,9 @@ async function handleApi(req, res) {
     const existingSheet = store.sheets.find(item => item.id === inputSheet.id);
     const sheet = normalizeCostingSheet(inputSheet, store.priceItems);
     if (isStaff(user) && existingSheet && !staffOwns(existingSheet, user)) return sendForbidden(res);
-    sheet.salesPerson = existingSheet?.salesPerson || user.name || "";
-    sheet.ownerId = existingSheet?.ownerId || (isStaff(user) ? user.id : sheet.ownerId);
+    try {
+      Object.assign(sheet, require('./sales-document-access').assignSalesDocument(inputSheet, existingSheet, user, req.authSettings?.users || [], 'costing'));
+    } catch (error) { return send(res, 400, { error: error.message }); }
     sheet.isSaved = true;
     sheet.updatedAt = new Date().toISOString();
     const existingIndex = store.sheets.findIndex(item => item.id === sheet.id);
@@ -4802,32 +4806,11 @@ async function handleApi(req, res) {
       (collection === "customers" && inventoryNorm(entry.name) === inventoryNorm(item.name))
     ));
     if (collection === "quotations") {
-      if (isStaff(user)) {
-        item.ownerId = user.id;
-        item.salesperson = user.name;
-      } else if (isAdmin(user) && !body.fromDxBoq) {
-        const selectedId = cleanCell(rawItem.ownerId || "");
-        if (selectedId) {
-          const assignee = (req.authSettings?.users || []).find(entry => entry.id === selectedId
-            && entry.active !== false && (isStaff(entry) || isAdmin(entry)));
-          if (!assignee) return send(res, 400, { error: "Select an active sales person." });
-          item.ownerId = assignee.id;
-          item.salesperson = assignee.name;
-        } else if (Object.prototype.hasOwnProperty.call(rawItem, "ownerId")) {
-          const name = cleanCell(rawItem.salesperson || "");
-          if (!name) return send(res, 400, { error: "Enter a sales person." });
-          const assignee = (req.authSettings?.users || []).find(entry => entry.active !== false
-            && (isStaff(entry) || isAdmin(entry)) && cleanCell(entry.name).toLowerCase() === name.toLowerCase());
-          item.ownerId = assignee?.id || "";
-          item.salesperson = assignee?.name || name;
-        } else if (existingIndex < 0) {
-          item.ownerId = user.id;
-          item.salesperson = user.name;
-        } else {
-          item.ownerId = store.quotations[existingIndex].ownerId || "";
-          item.salesperson = store.quotations[existingIndex].salesperson || item.salesperson;
-        }
-      }
+      const previous=existingIndex>=0?store.quotations[existingIndex]:null;
+      if (isStaff(user) && previous && !staffOwns(previous, user)) return sendForbidden(res);
+      try {
+        Object.assign(item, require('./sales-document-access').assignSalesDocument(rawItem, previous, user, req.authSettings?.users || []));
+      } catch (error) { return send(res, 400, { error: error.message }); }
     }
     if (collection === "projects") {
       const existingProject = existingIndex >= 0 ? store.projects[existingIndex] : null;
@@ -4871,7 +4854,7 @@ async function handleApi(req, res) {
     }
     if (isStaff(user) && ["leads", "quotations"].includes(collection) && existingIndex >= 0
       && !staffOwns(store[collection][existingIndex], user)) return sendForbidden(res);
-    if (isStaff(user) && ["leads", "quotations"].includes(collection)) item.ownerId = user.id;
+    if (isStaff(user) && collection === "leads") item.ownerId = user.id;
     if (collection === "leads" && existingIndex < 0) {
       item.enquiryNo = cleanCell(rawItem.enquiryNo || "") || (isStaff(user)
         ? staffNextEnquiryNo(user, store.leads)

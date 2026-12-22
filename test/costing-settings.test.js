@@ -69,7 +69,7 @@ test("Costing settings control new sheets and lock every Price List mutation", {
     assert.equal((await request(admin, `/api/costing/price-items/${item.id}`, "DELETE")).status, 423);
     assert.equal((await request(admin, "/api/costing/price-items/import", "POST")).status, 423);
 
-    const saved = await request(admin, "/api/costing/sheets", "POST", { project: "Test", salesPerson: "Other User", rows: [] });
+    const saved = await request(admin, "/api/costing/sheets", "POST", { project: "Test", rows: [] });
     assert.equal(saved.status, 200);
     const sheet = (await saved.json()).sheets[0];
     assert.equal(Object.hasOwn(sheet, "priceIncrease"), false);

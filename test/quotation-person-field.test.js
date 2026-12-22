@@ -21,7 +21,8 @@ function fieldContext(role) {
     norm: value => String(value || "").trim().toUpperCase(),
     escapeHtml: value => String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"),
     isCurrentAdmin: () => role === "Admin",
-    isStaffUser: () => role === "Staff"
+    isStaffUser: () => role === "Staff",
+    canEditSpecialSection:()=>role==="Admin"
   };
   vm.createContext(context);
   vm.runInContext(fieldSource, context);
@@ -42,12 +43,15 @@ test("admin quotation shows a linked login name in a searchable text field", () 
   assert.match(context.salesQuotePersonFieldHtml(), /class="" value="External Agent"/);
 });
 
-test("staff quotation shows their own read-only login name", () => {
+test("staff quotation can select another active login name", () => {
   const context = fieldContext("Staff");
   const html = context.salesQuotePersonFieldHtml();
   assert.match(html, /Staff User/);
-  assert.match(html, /readonly/);
-  assert.doesNotMatch(html, /data-sales-quote-person-options/);
+  assert.doesNotMatch(html, /readonly/);
+  assert.match(html, /data-sales-quote-person-options/);
+  context.appSettings.salesPeople=[context.currentUser,{id:"other",name:"Other Staff",role:"Staff"}];
+  context.salesQuotationDraft.ownerId="other";context.salesQuotationDraft.salesperson="Other Staff";
+  assert.equal(context.salesQuotePersonName(),"Other Staff");
 });
 
 test("Backspace and Delete clear a linked name while custom text stays regular", () => {

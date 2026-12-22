@@ -14,7 +14,7 @@ function costingView(locked, mode) {
   const context = {
     activeView: "salesDesk",
     salesDeskScreen: "costing",
-    salesQuotationMode: "list",
+    salesQuotationMode: "list", salesProjectMode: "list",
     costingMode: mode,
     costingState: { settings: { priceListLocked: locked } },
     isCurrentAdmin: () => true
@@ -39,7 +39,7 @@ test("unlocked Price List remains available in Costing", () => {
 });
 
 test("Price List stays hidden while Costing settings are loading", () => {
-  const context = { activeView: "salesDesk", salesDeskScreen: "costing", salesQuotationMode: "list", costingMode: "all", costingState: null, isCurrentAdmin: () => true };
+  const context = { activeView: "salesDesk", salesDeskScreen: "costing", salesQuotationMode: "list", salesProjectMode: "list", costingMode: "all", costingState: null, isCurrentAdmin: () => true };
   vm.createContext(context);
   vm.runInContext(source.slice(actionsStart, actionsEnd) + source.slice(topbarStart, topbarEnd), context);
   assert.doesNotMatch(context.salesDeskTopbarConfig().actions, /data-costing-action="show-prices"/);

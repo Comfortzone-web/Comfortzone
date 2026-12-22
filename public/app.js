@@ -4979,8 +4979,11 @@ function salesQuotePersonUsers() {
   return users.filter(user => user?.id && user.name && user.active !== false && ["ADMIN", "STAFF"].includes(norm(user.role)));
 }
 
+function canChooseSalesDocumentPerson() {
+  return isStaffUser() || canEditSpecialSection('sales');
+}
+
 function salesQuotePersonName() {
-  if (isStaffUser() && !canEditSpecialSection('sales')) return currentUser?.name || "";
   const draft = salesQuotationDraft || {};
   const users = salesQuotePersonUsers();
   const selected = users.find(user => user.id === draft.ownerId)
@@ -4996,8 +4999,8 @@ function salesQuotePersonFieldHtml() {
   const name = salesQuotePersonName();
   const linked = salesQuotePersonUsers().some(user => user.id === salesQuotationDraft?.ownerId);
   return `<div class="sales-quote-person-field"><span>Sales Person</span><div class="sales-quote-person-picker" data-sales-quote-person-picker>
-    <input type="text" data-sales-quote-person-input class="${linked ? "is-linked" : ""}" value="${escapeHtml(name)}" ${canEditSpecialSection('sales') ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"' : "readonly"} aria-label="Sales Person" placeholder="Select or type a name">
-    ${canEditSpecialSection('sales') ? `<div class="sales-project-person-options" data-sales-quote-person-options role="listbox" hidden></div>` : ""}
+    <input type="text" data-sales-quote-person-input class="${linked ? "is-linked" : ""}" value="${escapeHtml(name)}" ${canChooseSalesDocumentPerson() ? 'role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"' : "readonly"} aria-label="Sales Person" placeholder="Select or type a name">
+    ${canChooseSalesDocumentPerson() ? `<div class="sales-project-person-options" data-sales-quote-person-options role="listbox" hidden></div>` : ""}
   </div></div>`;
 }
 
@@ -5017,7 +5020,7 @@ function renderSalesQuotePersonOptions() {
 }
 
 function updateSalesQuotePersonInput(input) {
-  if (!salesQuotationDraft || !canEditSpecialSection('sales')) return;
+  if (!salesQuotationDraft || !canChooseSalesDocumentPerson()) return;
   const person = salesQuotePersonUsers().find(user => norm(user.name) === norm(input.value));
   salesQuotationDraft.ownerId = person?.id || "";
   salesQuotationDraft.salesperson = person?.name || input.value;
@@ -5026,7 +5029,7 @@ function updateSalesQuotePersonInput(input) {
 }
 
 function handleSalesQuotePersonKeydown(event) {
-  if (!event.target.matches("[data-sales-quote-person-input]") || !["Backspace", "Delete"].includes(event.key) || !salesQuotationDraft?.ownerId || !canEditSpecialSection('sales')) return;
+  if (!event.target.matches("[data-sales-quote-person-input]") || !["Backspace", "Delete"].includes(event.key) || !salesQuotationDraft?.ownerId || !canChooseSalesDocumentPerson()) return;
   event.preventDefault();
   event.target.value = "";
   salesQuotationDraft.ownerId = "";
@@ -5109,7 +5112,7 @@ function salesCreateQuotationHtml() {
     <div class="sales-quote-layout">
       <div class="sales-quote-main">
         <section class="sales-card sales-quote-details-card">
-          <div class="sales-card-title"><h3>Quotation Details</h3>${salesBadge(salesQuotationDraft.status || "Draft")}</div>
+          <div class="sales-card-title"><div class="sales-document-heading-copy"><h3>Quotation Details</h3>${salesDocumentCreatorHtml(salesQuotationDraft,!!salesQuotationDraft.id)}</div>${salesBadge(salesQuotationDraft.status || "Draft")}</div>
           <div class="sales-form-grid">
           <label>Quotation No<input data-sales-quote-field="quotationNo" value="${escapeHtml(salesQuotationDraft.quotationNo)}"></label>
           <label>Quotation Date<input type="date" data-sales-quote-field="quotationDate" value="${nativeDateValue(salesQuotationDraft.quotationDate)}"></label>
@@ -7469,6 +7472,7 @@ function quoteDraftFromSource(source = {}) {
   const matchingPerson = salesQuotePersonUsers().find(user => norm(user.name) === norm(salesperson));
   return {
     id: source.id || "",
+    createdById:source.id?(source.createdById||""):(currentUser?.id||""),createdByName:source.id?(source.createdByName||""):(currentUser?.name||""),
     quotationNo: source.quotationNo || source.no || cleanNextSalesQuotationNo(),
     quotationDate: new Date().toLocaleDateString("en-GB").replace(/\//g, "-"),
     validity: "7 Days",
@@ -7524,12 +7528,8 @@ async function saveSalesQuotation(status = "Draft", triggerButton = null) {
   if (!salesQuotationDraft || salesQuotationSaving) return;
   const savedCustomer = requireSavedSalesCustomer(salesQuotationDraft.customer, "Quotation customer");
   if (!savedCustomer) return;
-  if (canEditSpecialSection('sales') && !String(salesQuotationDraft.salesperson || "").trim())
+  if (canChooseSalesDocumentPerson() && !String(salesQuotationDraft.salesperson || "").trim())
     return toast("Enter a sales person before saving the quotation.");
-  if (isStaffUser() && !canEditSpecialSection('sales')) {
-    salesQuotationDraft.ownerId = currentUser.id;
-    salesQuotationDraft.salesperson = currentUser.name;
-  }
   salesQuotationSaving = true;
   const originalButtonText = triggerButton?.textContent || "";
   if (triggerButton) {
@@ -16132,6 +16132,7 @@ function newCostingSheet() {
     enquiryNo: "",
     defaultMargin: 10,
     salesPerson: currentUser?.name || "",
+    ownerId:currentUser?.id||"",salesPersonId:currentUser?.id||"",createdById:currentUser?.id||"",createdByName:currentUser?.name||"",
     rows: [{ id: costingId(), model: "", qty: 1, listPrice: 0, multiplier: 1, costPrice: 0, finalPrice: 0, increasedFinalPrice: 0, sellingPrice: 0, priceSource: "Price List" }],
     isSaved: false
   };
@@ -16191,6 +16192,23 @@ function appendCostingRowForListedModel(sheet) {
   sheet.rows.push({ id: costingId(), model: "", qty: 1, listPrice: 0, multiplier: 1, costPrice: 0, finalPrice: 0, increasedFinalPrice: 0, sellingPrice: 0, priceSource: "Price List" });
 }
 
+function salesDocumentCreatorHtml(record, saved = false) {
+  const name = record?.createdByName || (!saved ? currentUser?.name : '') || 'Not recorded';
+  return `<div class="sales-document-creator"><span>Created By</span><strong>${escapeHtml(name)}</strong></div>`;
+}
+
+function costingSalesPersonFieldHtml(sheet) {
+  const people = costingState?.salesPeople?.length ? costingState.salesPeople : salesQuotePersonUsers();
+  const selected = sheet.salesPersonId || sheet.ownerId
+    || people.find(person => norm(person.name) === norm(sheet.salesPerson))?.id
+    || (!sheet.isSaved ? currentUser?.id : '') || '';
+  return `<label>Sales Person<select data-costing-field="salesPersonId" aria-label="Sales Person">
+    ${!selected ? '<option value="">Select sales person</option>' : ''}
+    ${selected && !people.some(person => person.id === selected) ? `<option value="${escapeHtml(selected)}" selected>${escapeHtml(sheet.salesPerson || 'Not recorded')}</option>` : ''}
+    ${people.map(person => `<option value="${escapeHtml(person.id)}" ${person.id === selected ? 'selected' : ''}>${escapeHtml(person.name)}</option>`).join('')}
+  </select></label>`;
+}
+
 function costingSheetHtml() {
   if (costingMode === "prices") return costingPriceListAvailable() ? costingPriceListHtml() : costingAllSheetsHtml();
   if (costingMode === "all") return costingAllSheetsHtml();
@@ -16204,12 +16222,12 @@ function costingSheetHtml() {
   return `
     <div class="costing-page">
       <section class="costing-main">
-        <div class="costing-details-heading"><div class="costing-section-heading"><img src="/assets/file-text.svg" alt=""><h2>Costing Details</h2></div>${linkedQuotationNo ? `<span class="costing-quotation-tag" title="Linked quotation"><img src="/assets/file-text.svg" alt="">${escapeHtml(linkedQuotationNo)}</span>` : ""}</div>
+        <div class="costing-details-heading"><div class="costing-heading-copy"><div class="costing-section-heading"><img src="/assets/file-text.svg" alt=""><h2>Costing Details</h2></div>${salesDocumentCreatorHtml(sheet,sheet.isSaved)}</div>${linkedQuotationNo ? `<span class="costing-quotation-tag" title="Linked quotation"><img src="/assets/file-text.svg" alt="">${escapeHtml(linkedQuotationNo)}</span>` : ""}</div>
         <div class="costing-details">
           <label>Customer<select data-costing-field="customer"><option value="">Select customer</option>${sheet.customer && !customers.some(customer => norm(customer.name) === norm(sheet.customer)) ? `<option value="${escapeHtml(sheet.customer)}" selected>${escapeHtml(sheet.customer)}</option>` : ""}${customers.map(customer => `<option value="${escapeHtml(customer.name)}" ${norm(customer.name) === norm(sheet.customer) ? "selected" : ""}>${escapeHtml(customer.name)}</option>`).join("")}</select></label>
           <label>Project<input data-costing-field="project" value="${escapeHtml(sheet.project)}" placeholder="Enter project name" /></label>
           <label>Enquiry No.<input data-costing-field="enquiryNo" value="${escapeHtml(sheet.enquiryNo)}" placeholder="CZ-ENQ-..." /></label>
-          <label>Sales Person<input value="${escapeHtml(sheet.salesPerson || (sheet.isSaved ? "" : currentUser?.name || ""))}" placeholder="${sheet.isSaved ? "Not recorded" : ""}" readonly /></label>
+          ${costingSalesPersonFieldHtml(sheet)}
           <label>Profit Margin (%)<input data-costing-field="defaultMargin" type="number" min="0" max="95" step="0.1" value="${costingNumber(sheet.defaultMargin)}" /></label>
         </div>
         <div class="costing-items-heading"><div class="costing-section-heading"><img src="/assets/maintenance-icons/clipboard-list.svg" alt=""><h2>Costing Items</h2></div><button class="sales-secondary costing-add-row" data-costing-action="add-row"><img src="/assets/maintenance-icons/plus.svg" alt="">Add Item</button></div>
@@ -16354,6 +16372,11 @@ function handleCostingInput(event) {
   const sheet = activeCostingOrDraft();
   if (!rowEl) {
     if (field) sheet[field] = event.target.value;
+    if (field === "salesPersonId") {
+      const people = costingState?.salesPeople?.length ? costingState.salesPeople : salesQuotePersonUsers();
+      const person = people.find(person => person.id === event.target.value);
+      if (person) { sheet.salesPerson = person.name; sheet.ownerId = person.id; }
+    }
     if (field === "defaultMargin") {
       sheet.rows.forEach(row => {
         const listedPrice = costingPriceForModel(row.model);
@@ -16560,6 +16583,8 @@ async function handleCostingClick(action, target) {
     revision.createdAt = new Date().toISOString();
     revision.updatedAt = revision.createdAt;
     revision.isSaved = false;
+    revision.createdById = currentUser?.id || "";
+    revision.createdByName = currentUser?.name || "";
     costingState.sheets.unshift(revision);
     costingActiveSheetId = revision.id;
     costingHistoryOpen = false;
@@ -16665,6 +16690,7 @@ function costingQuotationDescription(row) {
 function costingQuotationWithSheet(quote, sheet, lines) {
   return {
     ...quote,
+    ...(sheet.salesPersonId?{ownerId:sheet.salesPersonId,salesPersonId:sheet.salesPersonId,salesperson:sheet.salesPerson}:{}),
     customer: sheet.customer,
     project: sheet.project,
     enquiryNo: sheet.enquiryNo,
@@ -16702,7 +16728,7 @@ async function createQuotationFromCosting() {
       editSalesQuotation(linkedQuote.id);
       return toast("Quotation updated from Costing Sheet");
     }
-    return startSalesQuotationDraft({ customer: sheet.customer, project: sheet.project, enquiryNo: sheet.enquiryNo, items: lines, manualSubtotal: "", sourceCostingSheetId: sheet.id });
+    return startSalesQuotationDraft({ customer: sheet.customer, project: sheet.project, enquiryNo: sheet.enquiryNo, ownerId:sheet.salesPersonId||sheet.ownerId, salesPerson:sheet.salesPerson, items: lines, manualSubtotal: "", sourceCostingSheetId: sheet.id });
   } catch (error) {
     toast(error.message || "Could not update quotation");
   } finally {
