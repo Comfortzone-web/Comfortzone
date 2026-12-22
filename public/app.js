@@ -680,6 +680,7 @@ async function login(event) {
 function warmViewData() {
   const run = () => {
     if (canAccessModule("cheques")) window.chequeManagement?.prefetch?.(currentUser).catch(error => console.warn(error));
+    if (canAccessModule('administration')) window.administration?.prefetch?.({...currentUser,role:'Admin'}).catch(error=>console.warn(error));
     if (canAccessModule("inventory") && currentOolAccess()!=='none') window.OOL?.prefetch?.(currentUser).catch(error => console.warn(error));
     if (isPoOnlyUser()) return;
     loadSalesCrm().catch(error => console.warn(error));

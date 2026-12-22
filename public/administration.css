@@ -289,3 +289,7 @@
 .adm-tabs>.adm-folder-rename{color:#536183;margin-right:-4px}.adm-tabs>.adm-folder-rename:hover{background:#eef1ff;color:#3854bd}
 .adm-tabs>.adm-folder-delete{color:#cf334c}.adm-tabs>.adm-folder-delete:hover{background:#fff0f2;color:#b91c35}
 .adm-tabs>.adm-folder-rename svg,.adm-tabs>.adm-folder-delete svg{display:block;width:17px;height:17px;color:inherit}
+
+.adm-retained-page{width:100%;min-width:0}
+
+.adm-page-sync{display:inline-block;width:12px;height:12px;margin-left:9px;vertical-align:middle;border:2px solid #d8e4fa;border-top-color:#2760d6;border-radius:50%;animation:adm-page-sync .7s linear infinite}.adm-page-sync[hidden]{display:none}@keyframes adm-page-sync{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.adm-page-sync{animation:none}}
