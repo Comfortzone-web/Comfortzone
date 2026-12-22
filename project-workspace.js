@@ -1,4 +1,5 @@
 const {sdReferenceKey:sdKey}=require('./sd-reference');
+const {assignSalesDocument}=require('./sales-document-access');
 const crypto = require('crypto');
 const key = value => String(value || '').trim().toLowerCase();
 function priceListItemForModel(model, pricesByModel) {
@@ -23,6 +24,50 @@ function directOolCosts(project,ledger){
   for(const row of upload.lines||[]){const model=row.modelNo||row.model;if(allocated.has(key(model))||!sdKey(row.sdDocument))continue;const matches=(ledger?.lines||[]).filter(line=>key(line.model)===key(model)&&sdKey(line.sd)===sdKey(row.sdDocument));const prices=new Set(matches.map(line=>line.priceCents).filter(Number.isFinite));if(row.unitPriceCents!=null)add(model,row.unitPriceCents/100,num(row.quantity??row.qty));else if(prices.size===1)add(model,[...prices][0]/100,num(row.quantity??row.qty));}
  }
  return new Map([...result].map(([model,row])=>[model,Math.round(row.value/row.qty*100)/100]));
+}
+const firstByModel=items=>{const map=new Map();for(const item of items||[])if(!map.has(key(item.model)))map.set(key(item.model),item);return map;};
+function projectCostingRows(project,sheet,priceItems,quote,oolCosts=new Map()) {
+  const savedByModel=firstByModel(sheet?.rows),draftByModel=firstByModel(project.workspace?.costingDraft?.rows),priceByModel=firstByModel(priceItems);
+  return (project.boq || []).map((b,index) => {
+      const model = b.model || b.modelNo || '', saved = savedByModel.get(key(model));
+      const draft = draftByModel.get(key(model));
+      const price = priceListItemForModel(model, priceByModel);
+      const q = quote?.items?.find(i => key(i.model || i.modelNo) === key(model) || key(i.description) === key(model) || key(i.description).startsWith(key(model)+' -'));
+      const priceCost = price ? num(price.finalPrice ?? price.costPrice) : null;
+      const cost = oolCosts.has(key(model)) ? oolCosts.get(key(model)) : draft?.cost != null ? num(draft.cost)
+        : draft && (draft.costCleared || saved) ? null
+        : saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : priceCost;
+      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost,costSource:oolCosts.has(key(model))?'ool':'',
+        selling: draft ? (draft.selling==null?null:num(draft.selling)) : saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
+    });
+}
+function equipmentCostCandidates(store, includeFilled=false) {
+  return (store.orderBook||[]).filter(order=>includeFilled||num(order.equipmentCost)===0).flatMap(order=>{
+    const matches=(store.projects||[]).filter(project=>key(project.customer)===key(order.customer)&&(
+      key(project.orderBookNo)&&key(project.orderBookNo)===key(order.orderNo)
+      || project.workspace?.orderId&&project.workspace.orderId===order.id
+      || key(project.projectNo||project.projectId)&&key(project.projectNo||project.projectId)===key(order.projectNo)));
+    return matches.length===1&&matches[0].boq?.length?[{order,project:matches[0]}]:[];
+  });
+}
+function fillEquipmentCost(order,total) {
+  if(num(order.equipmentCost)!==0||!Number.isFinite(total)||total<=0)return false;
+  order.equipmentCost=Math.round(total*100)/100;
+  order.equipmentProfit=Math.round((num(order.equipmentValue)-order.equipmentCost)*100)/100;
+  order.grossMargin=num(order.equipmentValue)>0?order.equipmentProfit/num(order.equipmentValue)*100:0;
+  return true;
+}
+function fillOrderEquipmentCosts(store,costing,ledger) {
+  let changed=0;
+  for(const {order,project} of equipmentCostCandidates(store)){
+    const w=project.workspace||{},quote=(store.quotations||[]).find(q=>q.id===w.quotationId)||(store.quotations||[]).filter(q=>q.salesProjectId===project.id).sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date)))[0];
+    const sheetId=w.costingSheetId||quote?.sourceCostingSheetId,sheet=(costing.sheets||[]).find(s=>s.id===sheetId);
+    if(sheetId&&!sheet)continue;
+    const rows=projectCostingRows(project,sheet,costing.priceItems,quote,project.directDeliveryUploads?.length?directOolCosts(project,ledger):new Map());
+    if(rows.some(row=>row.cost==null||row.cost<0||row.qty<0))continue;
+    if(fillEquipmentCost(order,rows.reduce((sum,row)=>sum+row.qty*row.cost,0)))changed++;
+  }
+  return changed;
 }
 const quotationNet = quote => Math.max(0,(quote.manualSubtotal!=null&&String(quote.manualSubtotal).trim()!==''?num(quote.manualSubtotal):(quote.items||[]).reduce((sum,item)=>sum+num(item.qty)*num(item.unitPrice),0))-num(quote.discount));
 const invoiceStatus = invoice => invoice.status || (invoice.paymentConfirmed === false ? 'Pending' : 'Received');
@@ -113,29 +158,19 @@ function createProjectWorkspace(d) {
     const sheet = w.costingSheetId ? sheets.find(s=>s.id===w.costingSheetId) : sheets.find(s=>s.id===quote?.sourceCostingSheetId);
     const costingRestricted = !!(w.costingSheetId || quote?.sourceCostingSheetId) && !sheet;
     if(part==='costing'&&costingRestricted)return d.send(res,403,{error:'You do not have access to the linked costing sheet'});
-    const firstByModel=items=>{const map=new Map();for(const item of items||[])if(!map.has(key(item.model)))map.set(key(item.model),item);return map;};
-    const savedByModel=firstByModel(sheet?.rows),draftByModel=firstByModel(w.costingDraft?.rows),priceByModel=firstByModel(costing?.priceItems);
+    const draftByModel=firstByModel(w.costingDraft?.rows);
     const oolCosts=project.directDeliveryUploads?.length&&d.readOol&&['bundle','costing','overview'].includes(part)?directOolCosts(project,await d.readOol()):new Map();
-    const rows = (project.boq || []).map((b,index) => {
-      const model = b.model || b.modelNo || '', saved = savedByModel.get(key(model));
-      const draft = draftByModel.get(key(model));
-      const price = priceListItemForModel(model, priceByModel);
-      const q = quote?.items?.find(i => key(i.model || i.modelNo) === key(model) || key(i.description) === key(model) || key(i.description).startsWith(key(model)+' -'));
-      const priceCost = price ? num(price.finalPrice ?? price.costPrice) : null;
-      const cost = oolCosts.has(key(model)) ? oolCosts.get(key(model)) : draft?.cost != null ? num(draft.cost)
-        : draft && (draft.costCleared || saved) ? null
-        : saved ? num(saved.increasedFinalPrice ?? saved.finalPrice) : priceCost;
-      return { id: saved?.id || 'boq-'+index, model, qty:num(b.qty ?? b.quantity), cost,costSource:oolCosts.has(key(model))?'ool':'',
-        selling: draft ? (draft.selling==null?null:num(draft.selling)) : saved?.sellingPrice != null ? num(saved.sellingPrice) : q ? num(q.unitPrice) : null };
-    });
+    const rows=projectCostingRows(project,sheet,costing?.priceItems,quote,oolCosts);
     const totalCost = rows.some(r => r.cost == null) ? null : rows.reduce((s,r) => s+r.qty*r.cost,0);
     const quoteSubtotal = quote?.manualSubtotal != null && String(quote.manualSubtotal).trim() !== '' ? num(quote.manualSubtotal) : (quote?.items||[]).reduce((s,i)=>s+num(i.qty)*num(i.unitPrice),0);
     const quoteTotal = quote ? Math.max(0,quoteSubtotal-num(quote.discount)) : null;
+    const orderNet = order ? num(order.valueWithoutVat)>0 ? num(order.valueWithoutVat) : Math.round(num(order.orderValue)/1.05*100)/100 : null;
     const savedTotal=w.costingDraft?w.costingDraft.totalSale:w.sellingTotal;
     const hasSavedTotal=savedTotal!=null&&savedTotal!=='';
     const hasSavedRowTotal=!!(sheet||w.costingDraft)&&rows.length>0&&rows.every(r=>r.selling!=null);
     const zeroTotal=hasSavedTotal?num(savedTotal)===0:hasSavedRowTotal&&rows.reduce((sum,r)=>sum+r.qty*r.selling,0)===0;
-    const totalOverride=quote&&zeroTotal?quoteTotal:hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
+    const savedRowTotal=hasSavedRowTotal?rows.reduce((sum,row)=>sum+row.qty*row.selling,0):null;
+    const totalOverride=hasSavedTotal&&num(savedTotal)>0?num(savedTotal):!hasSavedTotal&&savedRowTotal>0?null:orderNet>0?orderNet:quote&&zeroTotal?quoteTotal:hasSavedTotal?num(savedTotal):hasSavedRowTotal?null:quoteTotal;
     const totalSale = totalOverride != null ? num(totalOverride) : (rows.some(r => r.selling == null) ? null : rows.reduce((s,r) => s+r.qty*r.selling,0));
     const inventory = bundled?sharedInventory:['boq','overview','documents'].includes(part) ? inventoryStore : null;
     const stockByModel=inventory&&['boq','overview','bundle'].includes(part)&&d.computeInventory?d.computeInventory(inventory).stockByModel:{};
@@ -220,15 +255,23 @@ function createProjectWorkspace(d) {
           })),totalSale:total};
         }else{
           if(next.some(r=>r.cost==null))return d.send(res,400,{error:'Enter every cost price'});
-          if(hasTotal){const basis=next.reduce((sum,r)=>sum+r.qty*r.cost,0)||next.reduce((sum,r)=>sum+r.qty,0);for(const r of next)r.selling=basis?total*(next.some(x=>x.cost>0)?r.cost:1)/basis:0;w.sellingTotal=total;}else delete w.sellingTotal;
-          if(next.some(r=>r.selling==null))return d.send(res,400,{error:'Enter selling prices or a total selling amount'});
-          const result=d.normalizeCostingSheet({...sheet,id:sheet?.id||crypto.randomUUID(),ownerId:sheet?.ownerId||user.id,title:project.name,project:project.name,customer:project.customer,isSaved:true,rows:next.map(r=>({id:r.id,model:r.model,qty:r.qty,listPrice:r.cost,multiplier:1,costPrice:r.cost,finalPrice:r.cost,increasedFinalPrice:r.cost,sellingPrice:r.selling||0,defaultMargin:0}))},[]);
+          if(hasTotal)w.sellingTotal=total;else delete w.sellingTotal;
+          if(!hasTotal&&next.some(r=>r.selling==null))return d.send(res,400,{error:'Enter selling prices or a total selling amount'});
+          // Bulk totals are independent of individual selling prices.
+          for(const row of next)if(row.selling==null)row.selling=0;
+          const assignment=assignSalesDocument({salesPersonId:sheet?.salesPersonId||sheet?.ownerId||user.id},sheet,user,req.authSettings?.users||[user],'costing');
+          const result=d.normalizeCostingSheet({...sheet,...assignment,id:sheet?.id||crypto.randomUUID(),title:project.name,project:project.name,customer:project.customer,isSaved:true,rows:next.map(r=>({id:r.id,model:r.model,qty:r.qty,listPrice:r.cost,multiplier:1,costPrice:r.cost,finalPrice:r.cost,increasedFinalPrice:r.cost,sellingPrice:r.selling||0,defaultMargin:0}))},[]);
           result.rows.forEach((r,i)=>{r.sellingPrice=next[i].selling??0;});
           costing.sheets=costing.sheets.filter(s=>s.id!==result.id);costing.sheets.push(result);await d.writeCostingSheets(costing);w.costingSheetId=result.id;
           delete w.costingDraft;
           const totalCost=next.reduce((sum,row)=>sum+row.qty*row.cost,0),rowSale=next.reduce((sum,row)=>sum+row.qty*row.selling,0);
-          const totalOverride=quote&&(hasTotal?total===0:rowSale===0)?quoteTotal:hasTotal?total:null,totalSale=totalOverride??rowSale;
+          const totalOverride=hasTotal&&total>0?total:!hasTotal&&rowSale>0?null:orderNet>0?orderNet:quote&&(hasTotal?total===0:rowSale===0)?quoteTotal:hasTotal?total:null,totalSale=totalOverride??rowSale;
           mutationResult.costing={rows:next,totalCost,totalSale,totalOverride,margin:margin(totalSale,totalCost),sheetId:result.id,editable};
+        }
+        if(next.length&&next.every(row=>row.cost!=null)){
+          const total=next.reduce((sum,row)=>sum+row.qty*row.cost,0);
+          for(const candidate of equipmentCostCandidates(store))if(candidate.project.id===project.id)fillEquipmentCost(candidate.order,total);
+          mutationResult.equipmentCostDefaults=equipmentCostCandidates(store,true).filter(candidate=>candidate.project.id===project.id).map(({order})=>({id:order.id,equipmentCost:order.equipmentCost,equipmentProfit:order.equipmentProfit,grossMargin:order.grossMargin}));
         }
       } else if(part==='order') {
         if(!order)return d.send(res,400,{error:'Link an Order Book record first'});
@@ -303,4 +346,4 @@ function createProjectWorkspace(d) {
   }
   return {route(req,res,url,user){if(req.method==='GET')return run(req,res,url,user);const operation=queue.then(()=>run(req,res,url,user));queue=operation.catch(()=>{});return operation;}};
 }
-module.exports={createProjectWorkspace,margin,received,invoiceStatus,reconcileInvoiceReceipts,receivedRowsChanged};
+module.exports={equipmentCostCandidates,fillOrderEquipmentCosts,createProjectWorkspace,margin,received,invoiceStatus,reconcileInvoiceReceipts,receivedRowsChanged};

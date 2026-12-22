@@ -3,6 +3,19 @@ const {createProjectWorkspace,margin,received}=require('../project-workspace');
 function fixture(){let store={projects:[{id:'p',name:'Test Project',projectNo:'100',customer:'Customer',boq:[{model:'MODEL',qty:2}],workspace:{}}],orderBook:[{id:'o',projectNo:'100',customer:'Customer',orderValue:1050,paymentReceived:300,payments:[],invoices:[]}],quotations:[]};let costing={sheets:[],priceItems:[{model:'MODEL',finalPrice:100}]};
 const d={readSalesCrm:async()=>structuredClone(store),writeSalesCrm:async s=>{store=s;},salesCrmView:async(s,u)=>u.id==='denied'?{projects:[],orderBook:[],quotations:[]} : s,salesProjectAssignedTo:(_project,user)=>user.id!=='denied',staffOwns:()=>true,readCostingSheets:async()=>structuredClone(costing),writeCostingSheets:async s=>{costing=s;},normalizeCostingSheet:s=>s,readInventory:async()=>({deliveryNotes:[{id:'dn',projectName:'Test Project',customerName:'Customer',status:'Delivered',lines:[{modelNo:'MODEL',qtyGoingOut:1}]}],returnDeliveryNotes:[]}),send:(res,status,body)=>Object.assign(res,{status,body}),readJson:async req=>req.body,saveUpload:async()=>{},readUpload:async()=>Buffer.from('file'),collect:async()=>Buffer.alloc(0),parseMultipart:()=>[]};const api=createProjectWorkspace(d);return{deps:d,store:()=>store,costing:()=>costing,call:async(part,body,user={id:'admin',role:'Admin',name:'Admin'})=>{const res={writeHead(status,headers){this.status=status;this.headers=headers;},end(bytes){this.bytes=bytes;}};await api.route({method:body?'POST':'GET',headers:{},body},res,new URL('http://local/api/project-workspace/p/'+part),user);return res;}};}
 test('costing uses BOQ and snapshots retained prices in one canonical sheet',async()=>{const f=fixture();let r=await f.call('costing');assert.equal(r.body.rows[0].cost,100);assert.equal(r.body.totalCost,200);r=await f.call('costing',{rows:[{cost:100,selling:200}],totalSale:''});assert.equal(r.status,200);f.costing().priceItems[0].finalPrice=999;r=await f.call('costing');assert.equal(r.body.rows[0].cost,100);assert.equal(r.body.margin,50);await f.call('costing',{rows:[{cost:100,selling:200}],totalSale:1000});r=await f.call('costing');assert.equal(r.body.totalSale,1000);assert.equal(r.body.margin,80);assert.equal(f.costing().sheets.length,1);assert.equal(f.store().projects.length,1);});
+
+test('Project costing automatically records its creator and retains shared access after another person edits',async()=>{
+ const f=fixture(),creator={id:'creator',name:'Creator',role:'Staff'},salesperson={id:'salesperson',name:'Sales Person',role:'Staff'};
+ const body={rows:[{cost:100,selling:200}],createdById:'forged',createdByName:'Forged'};
+ assert.equal((await f.call('costing',body,creator)).status,200);
+ const first=f.costing().sheets[0];
+ assert.equal(first.createdById,creator.id);assert.equal(first.createdByName,creator.name);assert.equal(first.salesPerson,creator.name);
+ Object.assign(first,{ownerId:salesperson.id,salesPersonId:salesperson.id,salesPerson:salesperson.name});
+ assert.equal((await f.call('costing',body,salesperson)).status,200);
+ const saved=f.costing().sheets[0],{sharedSalesAccess}=require('../sales-document-access');
+ assert.equal(saved.createdById,creator.id);assert.equal(saved.createdByName,creator.name);assert.equal(saved.salesPerson,salesperson.name);
+ assert.ok(sharedSalesAccess(saved,creator));assert.ok(sharedSalesAccess(saved,salesperson));
+});
 test('invoice upload does not confirm payment and historical received is preserved',async()=>{const f=fixture();await f.call('order',{invoice:{invoiceNo:'INV',totalAmount:500}});let r=await f.call('order');assert.equal(r.body.order.paymentReceived,300);await f.call('order',{payment:{amount:100,status:'Pending'}});r=await f.call('order');assert.equal(r.body.order.paymentReceived,300);await f.call('order',{payment:{amount:100,status:'Received'}});r=await f.call('order');assert.equal(r.body.order.paymentReceived,400);assert.equal(received(r.body.order),400);});
 test('BOQ history is project scoped and denied users cannot read or mutate',async()=>{const f=fixture();const r=await f.call('boq');assert.equal(r.body.rows[0].delivered,1);assert.equal(r.body.deliveries.length,1);for(const part of ['overview','costing','order','documents','links'])assert.equal((await f.call(part,null,{id:'denied',role:'Staff'})).status,404);assert.equal((await f.call('links',{orderId:'o'},{id:'denied',role:'Staff'})).status,404);});
 test('removing a linked document hides only its link, preserving the source',async()=>{const f=fixture();await f.call('documents',{id:'dn:dn',remove:true});assert.equal((await f.call('documents')).body.documents.length,0);assert.equal((await f.call('boq')).body.deliveries.length,1);});
@@ -58,7 +71,7 @@ test('record links reject another customer and another project',async()=>{
 });
 
 test('linked quotation uses manual subtotal less discount without VAT',async()=>{
- const f=fixture();f.store().quotations.push({id:'q',salesProjectId:'p',customer:'Customer',manualSubtotal:'1,000',discount:100,items:[{description:'MODEL',qty:2,unitPrice:600}]});
+ const f=fixture();f.store().orderBook[0].orderValue=0;f.store().quotations.push({id:'q',salesProjectId:'p',customer:'Customer',manualSubtotal:'1,000',discount:100,items:[{description:'MODEL',qty:2,unitPrice:600}]});
  const result=(await f.call('costing')).body;
  assert.equal(result.rows[0].selling,600);assert.equal(result.totalSale,900);assert.equal(result.totalOverride,900);
  assert.ok(Math.abs(result.margin-77.7777777778)<0.00001);
@@ -76,7 +89,7 @@ test('autosave preserves unfinished costing without treating missing prices as z
  const f=fixture();
  assert.equal((await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:125,selling:null}],totalSale:null})).status,200);
  let result=(await f.call('costing')).body;
- assert.equal(result.rows[0].cost,125);assert.equal(result.rows[0].selling,null);assert.equal(result.totalCost,250);assert.equal(result.totalSale,null);
+ assert.equal(result.rows[0].cost,125);assert.equal(result.rows[0].selling,null);assert.equal(result.totalCost,250);assert.equal(result.totalSale,1000);
  assert.equal(f.costing().sheets.length,0);
  assert.equal((await f.call('costing',{autosave:true,rows:[{model:'MODEL',qty:2,cost:null,selling:null}],totalSale:1000})).status,200);
  result=(await f.call('costing')).body;assert.equal(result.totalCost,null);assert.equal(result.totalSale,1000);assert.equal(result.margin,null);
@@ -167,7 +180,7 @@ test('quotation fills empty or zero selling totals and preserves non-zero manual
 
 test('linked quotations fill zero explicit totals and zero row totals without overwriting non-zero amounts',async()=>{
  for(const total of [0,null]){
-  const f=fixture();await f.call('costing',{rows:[{cost:100,selling:0}],totalSale:total});
+  const f=fixture();f.store().orderBook[0].orderValue=0;await f.call('costing',{rows:[{cost:100,selling:0}],totalSale:total});
   f.store().quotations.push({id:'q',no:'Q-NET',customer:'Customer',manualSubtotal:1000,discount:100});f.store().projects[0].workspace.quotationId='q';
   assert.equal((await f.call('costing')).body.totalSale,900);
   await f.call('order',{quotationNo:'Q-NET',quotationId:'q'});
@@ -271,6 +284,41 @@ test('payments reads skip inventory and costing work and writes return updated s
 test('complete costing saves return canonical allocation without a second read',async()=>{
  const f=fixture();const write=await f.call('costing',{rows:[{cost:100,selling:null}],totalSale:1000});
  assert.deepEqual(write.body.costing,(await f.call('costing')).body);
+});
+
+test('linked Order Book defaults only the bulk total to its value excluding VAT',async()=>{
+ const f=fixture();f.store().orderBook[0].orderValue=441000;
+ let result=(await f.call('costing')).body;
+ assert.equal(result.totalOverride,420000);assert.equal(result.totalSale,420000);
+ assert.equal(result.rows[0].selling,null);
+ assert.equal((await f.call('bundle')).body.sections.costing.totalOverride,420000);
+ const saved=await f.call('costing',{autosave:true,rows:result.rows,totalSale:result.totalOverride});
+ assert.equal(saved.status,200);assert.equal(saved.body.costing.totalOverride,420000);
+ assert.equal(saved.body.costing.rows[0].selling,0);
+ assert.equal(f.costing().sheets[0].rows[0].sellingPrice,0);
+ result=(await f.call('costing')).body;
+ assert.equal(result.totalSale,420000);assert.equal(result.rows[0].selling,0);
+});
+
+test('bulk totals preserve individual selling prices and a non-zero existing total',async()=>{
+ const f=fixture();f.store().orderBook[0].orderValue=441000;
+ await f.call('costing',{rows:[{cost:100,selling:350}],totalSale:390000});
+ let result=(await f.call('costing')).body;
+ assert.equal(result.totalOverride,390000);assert.equal(result.rows[0].selling,350);
+ assert.equal(f.costing().sheets[0].rows[0].sellingPrice,350);
+ f.store().orderBook[0].orderValue=525000;
+ result=(await f.call('costing')).body;assert.equal(result.totalSale,390000);assert.equal(result.rows[0].selling,350);
+ await f.call('costing',{rows:[{cost:100,selling:350}],totalSale:0});
+ result=(await f.call('costing')).body;assert.equal(result.totalOverride,500000);assert.equal(result.rows[0].selling,350);
+});
+
+test('Order Book defaults use its saved excluding-VAT value, round fallback cents and preserve row totals',async()=>{
+ const f=fixture();f.store().orderBook[0].orderValue=441000;f.store().orderBook[0].valueWithoutVat=420000;
+ assert.equal((await f.call('costing')).body.totalSale,420000);
+ f.store().orderBook[0].orderValue=100;delete f.store().orderBook[0].valueWithoutVat;
+ assert.equal((await f.call('costing')).body.totalSale,95.24);
+ await f.call('costing',{rows:[{cost:100,selling:250}]});
+ const result=(await f.call('costing')).body;assert.equal(result.totalOverride,null);assert.equal(result.totalSale,500);assert.equal(result.rows[0].selling,250);
 });
 
 test('Orderbook received-row protection permits remarks and equivalent date formatting only',()=>{

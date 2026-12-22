@@ -1726,10 +1726,24 @@ async function readSalesCrm() {
       }
     }
   }
+  await fillProjectEquipmentCostDefaults(store);
   return store;
 }
 
+async function fillProjectEquipmentCostDefaults(store) {
+  const {equipmentCostCandidates,fillOrderEquipmentCosts}=require('./project-workspace');
+  const candidates=equipmentCostCandidates(store);
+  if(!candidates.length)return;
+  const results=await Promise.allSettled([readCostingSheets(),candidates.some(({project})=>project.directDeliveryUploads?.some(upload=>upload.verified!==false))?oolApi.read():Promise.resolve(null)]);
+  if(results.some(result=>result.status==='rejected')){
+    console.error('Equipment Cost defaults could not load; existing values retained.');
+    return;
+  }
+  fillOrderEquipmentCosts(store,results[0].value,results[1].value);
+}
+
 async function writeSalesCrm(store) {
+  await fillProjectEquipmentCostDefaults(store);
   store.revision = (Number(store.revision) || 0) + 1;
   await writeStore("sales-crm", SALES_CRM_FILE, store);
 }
@@ -1794,6 +1808,7 @@ function createOrderBook(body, user, users = []) {
         }
       }
       store.orderBook.unshift(item);
+      await fillProjectEquipmentCostDefaults(store);
       if (USE_SUPABASE) {
         store.revision += 1;
         let query = supabase.from(SUPABASE_TABLE)

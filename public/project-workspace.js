@@ -390,6 +390,10 @@
       const body=JSON.stringify(payload);
       const result=await api(`/api/project-workspace/${encodeURIComponent(id)}/costing`,{method:'POST',body,keepalive:keepalive&&new Blob([body]).size<60000});
       if(save.userId!==currentUser?.id||costingSaves.get(id)!==save)return;
+      for(const defaults of result.equipmentCostDefaults||[]){
+        const order=(salesData().orderBook||[]).find(order=>order.id===defaults.id);
+        if(order&&Number(String(order.equipmentCost||0).replace(/,/g,''))===0)Object.assign(order,defaults);
+      }
       if(save.revision===revision){
         loadVersions.set(id,(loadVersions.get(id)||0)+1);save.dirty=false;save.status='saved';
         markStale(id,['documents']);
