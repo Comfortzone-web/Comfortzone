@@ -31,7 +31,8 @@ test("Delivery Requests keeps long references within fixed columns", () => {
     badge: value => `<span class="ool-badge">${value}</span>`
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(start, end), context);
+  const sdStart=source.indexOf("  function sdLink(");
+  vm.runInContext(source.slice(sdStart,source.indexOf("\n",sdStart))+source.slice(start, end), context);
   const html = context.requestsHTML();
   const widths = [...html.matchAll(/<col style="width:(\d+)%">/g)].map(match => Number(match[1]));
   assert.equal(widths.reduce((total, width) => total + width, 0), 100);

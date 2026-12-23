@@ -363,3 +363,16 @@
 .rd-dialog .rd-row-actions-cell{white-space:nowrap;padding:4px}.rd-dialog .rd-price-actions{position:static;transform:none;display:flex;align-items:center;justify-content:center;gap:3px}.rd-dialog .rd-materials .rd-price-actions button{min-height:25px;padding:3px 5px;font-size:10px}.rd-dialog .rd-price-actions [data-rd-remove]{color:#cf2938}
 
 .rd-dialog .rd-upload a.rd-file-download[aria-disabled="true"]{opacity:.6;cursor:wait}
+
+.ool-oc-dialog #ocLines input[data-oc-model]{box-sizing:border-box;text-align:left;font-weight:500}
+
+.ool-oc-dialog #ocLines .ool-table{table-layout:fixed}
+.ool-oc-dialog #ocLines td:first-child{white-space:normal;overflow:hidden}
+.ool-oc-dialog #ocLines textarea[data-oc-model]{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:32px;max-height:160px;margin:0;padding:6px 7px;border:1px solid #d5e1f2;border-radius:5px;background:#fff;color:#17345a;font:500 12px/1.45 "OOL Inter",Arial,sans-serif;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;resize:vertical;overflow:auto}
+.ool-oc-dialog #ocLines [data-oc-review] td:first-child{background:#fff2df}
+.ool-oc-dialog #ocLines [data-oc-review-label]{display:block;margin-top:4px;color:#a65b10;font-size:10px;white-space:normal}
+.ool-oc-dialog #ocLines [data-oc-review-label][hidden]{display:none}
+
+.ool-oc-dialog .ool-oc-file-row .ool-oc-file-remove{flex:0 0 26px;width:26px;height:26px;margin-left:auto;padding:0;border:0;border-radius:5px;background:transparent;color:#cf3434;font-size:20px;line-height:1;box-shadow:none}
+.ool-oc-dialog .ool-oc-file-row .ool-oc-file-remove:hover{background:#fff0f0;color:#b11c1c}
+.ool-oc-dialog .ool-oc-file-row .ool-oc-file-remove[hidden]{display:none}

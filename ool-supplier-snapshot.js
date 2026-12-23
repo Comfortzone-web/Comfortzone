@@ -44,7 +44,7 @@ function applySupplierSnapshot(state,row,old,balances){
  if(remaining<0||remaining<(prior?.requested||0)+(prior?.deliveryConfirmed||0))throw Error('Supplier balance is below recorded receipts or active requests');
  const project=old?.projectOverride??old?.project??row.project;
  if(!old){old={id:randomUUID()};state.lines.push(old);}
- const id=old.id;Object.assign(old,row,{id,project,confirmedQty:orderQty,orderQty,openingDeliveredQty,openingAdjustmentQty});
+ const id=old.id;Object.assign(old,row,{id,project,model:old.poModel?old.model:row.model,confirmedQty:orderQty,orderQty,openingDeliveredQty,openingAdjustmentQty});
  balances(state);
  return {...row,matchType:prior?'existing':'new',matchedLineId:prior?.id,currentRemaining:prior?.remaining??null,review:!prior?'New supplier snapshot':prior.remaining!==remaining?'Quantity differs':prior.priceCents!==row.priceCents?'Price differs':'Unchanged'};
 }

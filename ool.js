@@ -8,6 +8,16 @@ const norm = v => String(v || '').trim().toUpperCase();
 const isDaikinSupplier=value=>norm(value).replace(/[^A-Z0-9]/g,'')==='DAIKINAIRCONDITIONINGLLC';
 const qty = v => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw Error('Quantities must be non-negative whole numbers'); return n; };
 const cents = v => { if (!/^\d+(\.\d{1,2})?$/.test(String(v))) throw Error('Enter a non-negative AED price with at most two decimals'); const [a,b=''] = String(v).split('.'); const n = Number(a)*100 + Number(b.padEnd(2,'0')); if (!Number.isSafeInteger(n)) throw Error('Price is too large'); return n; };
+const modelMatches=(line,model)=>[line.model,line.poModel,...(line.modelAliases||[])].some(value=>value&&norm(value)===norm(model));
+function setOcModel(state,line,value){
+  if(value===undefined)return;
+  const model=String(value??'').replace(/\s+/g,' ').trim();
+  if(!model||model.length>500)throw Error('Enter a model name up to 500 characters.');
+  if(model!==line.model){const original=line.poModel||line.model;line.modelAliases=[...new Set([...(line.modelAliases||[]),line.model,original])].filter(value=>value&&value!==model);line.model=model;if(model===original)delete line.poModel;else line.poModel=original;}
+  for(const request of state.requests)for(const row of request.lines.filter(row=>row.lineId===line.id)){
+    row.model=line.model;if(line.modelAliases)row.modelAliases=[...line.modelAliases];if(line.poModel)row.poModel=line.poModel;else delete row.poModel;
+  }
+}
 const deliveryContacts=users=>(users||[]).filter(u=>u.active!==false&&String(u.name||'').trim()&&String(u.contact||'').trim()).map(u=>({id:u.id,name:String(u.name).trim(),contact:String(u.contact).trim()}));
 function requestMatchReferences(s){const refs=new Map();for(const r of s.requests||[]){if(r.deletedAt)continue;for(const l of r.lines||[]){if(l.qty-(l.cancelled||0)<=0)continue;const model=String(l.model||'').trim(),sd=String(l.sd||'').trim(),sor=String(l.sor||'').trim(),poNo=String(l.poNo||s.lines?.find(x=>x.id===l.lineId)?.poNo||'').trim();if(model&&sd)refs.set([norm(model),sdKey(sd),sor,poNo].join('|'),{model,sd,sor,poNo});}}return [...refs.values()];}
 function balances(s) {
@@ -67,7 +77,7 @@ function reconcileImportRows(s,rows,{preview=false,date='',hash='',filename=''}=
     try{
       if(!row.sourceKey||!row.sd||!/^5S/i.test(String(row.sor||''))||!row.poNo||!row.model)throw Error('PO, model, SD Document and valid SOR are required');
       const target=qty(row.confirmedQty),price=cents((row.priceCents/100).toFixed(2));
-      const sameModel=l=>modelMatchKey(l.model)===modelMatchKey(row.model),samePo=l=>poMatchKey(l.poNo)===poMatchKey(row.poNo);
+      const sameModel=l=>[l.model,l.poModel,...(l.modelAliases||[])].some(value=>value&&modelMatchKey(value)===modelMatchKey(row.model)),samePo=l=>poMatchKey(l.poNo)===poMatchKey(row.poNo);
       let matches=draft.lines.filter(l=>l.sourceKey===row.sourceKey);
       if(!matches.length){
         const refs=draft.lines.filter(l=>samePo(l)&&sameModel(l)&&sdKey(l.sd)===sdKey(row.sd)&&norm(l.sor)===norm(row.sor));
@@ -159,16 +169,16 @@ function createOol(ctx) {
     const newLine=(item,n)=>({id:randomUUID(),poId:order.id,poLineId:item.id,poNo:order.poNo,project:order.projectName,model:item.modelNo||item.description,orderQty:n,confirmedQty:0,priceCents:cents(Number(item.unitPrice||0).toFixed(2)),sd:'',sor:''});
     for(const item of items){
       const model=item.modelNo||item.description;
-      const removed=(s.deletedLines||[]).filter(l=>!l.restoredAt&&l.poId===order.id&&l.poLineId===item.id&&norm(l.model)===norm(model)).reduce((t,l)=>t+l.orderQty,0);
+      const removed=(s.deletedLines||[]).filter(l=>!l.restoredAt&&l.poId===order.id&&l.poLineId===item.id&&norm(l.poModel||l.model)===norm(model)).reduce((t,l)=>t+l.orderQty,0);
       const n=Math.max(0,qty(item.qty)-removed);
       let group=[...remaining].filter(l=>l.poLineId===item.id);
       // Some imports regenerate item IDs; only reuse a uniquely matching model.
       if(!group.length&&!items.some(i=>i!==item&&norm(i.modelNo||i.description)===norm(model))){
-        const candidates=[...remaining].filter(l=>norm(l.model)===norm(model)&&!items.some(i=>i.id===l.poLineId));
+        const candidates=[...remaining].filter(l=>norm(l.poModel||l.model)===norm(model)&&!items.some(i=>i.id===l.poLineId));
         if(new Set(candidates.map(l=>l.poLineId)).size===1)group=candidates;
       }
       group.forEach(l=>remaining.delete(l));
-      if(group.some(l=>norm(l.model)!==norm(model))){
+      if(group.some(l=>norm(l.poModel||l.model)!==norm(model))){
         if(group.some(l=>l.confirmedQty>0))throw Error('Cannot replace a model with confirmed OOL quantities. Keep that model and add a new PO row.');
         s.lines=s.lines.filter(l=>!group.includes(l));group=[];
       }
@@ -224,7 +234,7 @@ function createOol(ctx) {
   function allocateReceipt(s,b,source,user){
     const view=balances(s);
           const allocations=[];const used=new Map();for(const r of s.receipts.filter(r=>r.sourceId===b.sourceId))for(const a of r.allocations)used.set(a.sourceIndex,(used.get(a.sourceIndex)||0)+a.qty);
-          for(const a of b.allocations){const l=view.lines.find(x=>x.id===a.lineId);const n=qty(a.qty);if(!l||!n)throw Error('Invalid receipt allocation');const sourceLine=source.lines[Number(a.sourceIndex)];if(!sourceLine||norm(sourceLine.model)!==norm(l.model)||sdKey(sourceLine.sd)!==sdKey(l.sd)||!l.sd)throw Error('SD and model must match the source receipt');const key=Number(a.sourceIndex);used.set(key,(used.get(key)||0)+n);if(used.get(key)>sourceLine.qty)throw Error('Allocation exceeds receipt quantity');if(allocations.filter(x=>x.lineId===l.id).reduce((t,x)=>t+x.qty,0)+n>l.remaining)throw Error('Receipt exceeds OOL balance');
+          for(const a of b.allocations){const l=view.lines.find(x=>x.id===a.lineId);const n=qty(a.qty);if(!l||!n)throw Error('Invalid receipt allocation');const sourceLine=source.lines[Number(a.sourceIndex)];if(!sourceLine||!modelMatches(l,sourceLine.model)||sdKey(sourceLine.sd)!==sdKey(l.sd)||!l.sd)throw Error('SD and model must match the source receipt');const key=Number(a.sourceIndex);used.set(key,(used.get(key)||0)+n);if(used.get(key)>sourceLine.qty)throw Error('Allocation exceeds receipt quantity');if(allocations.filter(x=>x.lineId===l.id).reduce((t,x)=>t+x.qty,0)+n>l.remaining)throw Error('Receipt exceeds OOL balance');
             const requestRows=s.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(x=>x.lineId===l.id&&x.qty-(x.cancelled||0)>0);
             const requestCapacity=requestRows.reduce((total,x)=>total+Math.max(0,x.qty-(x.cancelled||0)-s.receipts.flatMap(r=>r.allocations).concat(allocations).filter(a=>a.requestLineId===x.id).reduce((sum,a)=>sum+a.qty,0)),0);
             if(requestRows.length&&n>requestCapacity)throw Error('Receipt exceeds Delivery Request quantity. Review the excess before allocating Order Confirmed units.');
@@ -243,7 +253,7 @@ function createOol(ctx) {
         const indices=[allocation.sourceIndex,...rows.map((_,i)=>i).filter(i=>i!==allocation.sourceIndex)];
         for(const i of indices){
           const row=rows[i];
-          if(!line||!row||!row.sd||norm(row.model)!==norm(line.model)||sdKey(row.sd)!==sdKey(line.sd))continue;
+          if(!line||!row||!row.sd||!modelMatches(line,row.model)||sdKey(row.sd)!==sdKey(line.sd))continue;
           const take=Math.min(left,Math.max(0,row.qty-(used.get(i)||0)));
           if(take>0){allocations.push({...allocation,sourceIndex:i,qty:take});used.set(i,(used.get(i)||0)+take);left-=take;}
           if(!left)break;
@@ -271,8 +281,8 @@ function createOol(ctx) {
         const row=source.lines[i];if(!row.sd)continue;
         const used=s.receipts.filter(r=>r.sourceId===sourceId).flatMap(r=>r.allocations).filter(a=>a.sourceIndex===i).reduce((n,a)=>n+a.qty,0);
         const left=row.qty-used;if(left<=0)continue;
-        const requestedIds=new Set(s.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(l=>norm(l.model)===norm(row.model)&&sdKey(l.sd)===sdKey(row.sd)&&l.qty-(l.cancelled||0)>0).map(l=>l.lineId));
-        const candidates=view.lines.filter(l=>(requestedIds.size?requestedIds.has(l.id):l.status==='Order Confirmed')&&norm(l.model)===norm(row.model)&&sdKey(l.sd)===sdKey(row.sd)&&l.remaining>0);
+        const requestedIds=new Set(s.requests.filter(r=>!r.deletedAt).flatMap(r=>r.lines).filter(l=>modelMatches(l,row.model)&&sdKey(l.sd)===sdKey(row.sd)&&l.qty-(l.cancelled||0)>0).map(l=>l.lineId));
+        const candidates=view.lines.filter(l=>(requestedIds.size?requestedIds.has(l.id):l.status==='Order Confirmed')&&modelMatches(l,row.model)&&sdKey(l.sd)===sdKey(row.sd)&&l.remaining>0);
         if(candidates.length>1||!Number.isSafeInteger(left)){if(candidates.length)result.reviewRequired=true;continue;}
         if(candidates.length!==1)continue;
         const l=candidates[0];
@@ -316,14 +326,42 @@ function createOol(ctx) {
         const attachment={storedName:hash+path.extname(f.filename).toLowerCase(),filename:f.filename,mimeType:f.mimeType||'application/octet-stream'};if(ctx.saveUpload)await ctx.saveUpload('ool',attachment.storedName,f.body,attachment.mimeType);
         return ctx.send(res,200,{...detected,hash,filename:f.filename,attachment});}
       const b=await ctx.readJson(req);
+      if(action==='prepare-oc'){
+        const order=(await ctx.readPO()).orders.find(order=>order.id===b.poId);
+        if(!order)return ctx.send(res,404,{error:'Purchase Order not found.'});
+        if(order.status!=='Created'||!isDaikinSupplier(order.supplierName))return ctx.send(res,400,{error:'Create a Daikin Purchase Order before adding its order confirmation.'});
+        if(norm(user.role)==='STAFF'&&!(user.purchaseSupplierAccess||[]).some(grant=>(grant.view||grant.edit)&&norm(grant.supplierName).replace(/[^A-Z0-9]/g,'')===norm(order.supplierName).replace(/[^A-Z0-9]/g,'')))return ctx.send(res,403,{error:'Access to this Purchase Order is not enabled for your login.'});
+        const matches=state=>state.lines.filter(line=>line.poId===order.id||poMatchKey(line.poNo)===poMatchKey(order.poNo));
+        let prepared=await read();
+        if(!matches(prepared).length){
+          prepared=await transaction(user,'Prepare Purchase Order confirmation',state=>{
+            if(matches(state).length)return;
+            if((state.deletedLines||[]).some(line=>line.poId===order.id&&!line.restoredAt))throw Error('This PO was removed from OOL. Save the Purchase Order again before adding its OC.');
+            state.excludedPoIds=(state.excludedPoIds||[]).filter(id=>id!==order.id);
+            syncPo(state,order);
+          },undefined,true);
+        }
+        const view=balances(prepared),lines=matches(view);
+        if(!lines.length)return ctx.send(res,409,{error:'No material rows are available for this Purchase Order.'});
+        if(!lines.some(line=>line.orderQty>0&&(line.confirmedQty<line.orderQty||line.available>0)))return ctx.send(res,409,{error:'All materials in this Purchase Order are already delivery requested or delivered.'});
+        return ctx.send(res,200,clientView({...view,oolAccess:access,selectedPoId:order.id,selectedPoNo:order.poNo},req));
+      }
       const result=await transaction(user,action,async s=>{
         const view=balances(s); const find=id=>{const l=s.lines.find(l=>l.id===id);if(!l)throw Error('Material not found');return l;};
         if(action==='delivery-reference-apply'){if(norm(user.role)!=='ADMIN')throw Error('Admin access required');require('./ool-delivery-reference').applyReference(s,b,user,balances);}
         else if(action==='project'){find(b.id).projectOverride=String(b.project||'');find(b.id).project=String(b.project||'');}
+        else if(action==='remove-oc-attachment'){
+          const oc=s.ocs.find(oc=>oc.id===b.ocId),ids=Array.isArray(b.lineIds)?[...new Set(b.lineIds)]:[];
+          if(!oc?.attachment||!ids.length)throw Error('Uploaded OC file not found.');
+          const linked=new Set((oc.lines||[]).map(line=>line.id));
+          const selected=ids.map(id=>find(id)),poKey=selected[0].poId||selected[0].poNo;
+          if(!ids.some(id=>linked.has(id))||selected.some(line=>(line.poId||line.poNo)!==poKey))throw Error('Choose the OC materials linked to this file.');
+          s.ocs.push({id:randomUUID(),action:'attachment-remove',attachmentRemoved:true,sourceOcId:oc.id,lines:ids.map(id=>({id})),userId:user.id,at:new Date().toISOString()});
+        }
         else if(action==='edit-oc'){
           if(b.attachment&&(!/^[a-f0-9]{64}$/.test(b.hash||'')||!new RegExp('^'+b.hash+'\\.(pdf|png|jpg|jpeg|xlsx)$','i').test(b.attachment.storedName||'')))throw Error('Invalid OC attachment');
-          if(!Array.isArray(b.lines)||!b.lines.length)throw Error('Select OC materials');const seen=new Set();
-          for(const row of b.lines){if(seen.has(row.id))throw Error('Duplicate OC material');seen.add(row.id);const line=find(row.id),current=view.lines.find(l=>l.id===line.id);if(!line.confirmedQty&&!Number(row.confirmedQty))continue;const n=qty(row.confirmedQty);if(current.received>=line.orderQty&&n!==line.confirmedQty)throw Error('Fully delivered OC quantity is locked');const price=cents(row.price),sd=String(row.sd||'').trim(),sor=String(row.sor||'').trim();if(!row.date||n>line.orderQty||n<line.confirmedQty-current.available)throw Error('OC quantity must cover committed materials and stay within PO quantity');if(sor&&!/^5S/i.test(sor))throw Error('SOR must start with 5S');if((current.requested||current.deliveryConfirmed||current.received)&&price!==line.priceCents)throw Error('Unit price on committed materials cannot change');Object.assign(line,{confirmedQty:n,priceCents:price,sd,sor,ocDate:row.date,originalAmountCents:n*price});for(const request of s.requests)for(const item of request.lines.filter(item=>item.lineId===line.id)){item.sd=sd;item.sor=sor;}}
+          if(!Array.isArray(b.lines)||!b.lines.length)throw Error('Select OC materials');if(!b.lines.some(row=>Number(row.confirmedQty)>0)&&!b.lines.some(row=>find(row.id).confirmedQty>0))throw Error('Enter a confirmed quantity greater than zero. No OC was saved.');const seen=new Set();
+          for(const row of b.lines){if(seen.has(row.id))throw Error('Duplicate OC material');seen.add(row.id);const line=find(row.id),current=view.lines.find(l=>l.id===line.id);setOcModel(s,line,row.model);if(!line.confirmedQty&&!Number(row.confirmedQty))continue;const n=qty(row.confirmedQty);if(current.received>=line.orderQty&&n!==line.confirmedQty)throw Error('Fully delivered OC quantity is locked');const price=cents(row.price),sd=String(row.sd||'').trim(),sor=String(row.sor||'').trim();if(!row.date||n>line.orderQty||n<line.confirmedQty-current.available)throw Error('OC quantity must cover committed materials and stay within PO quantity');if(sor&&!/^5S/i.test(sor))throw Error('SOR must start with 5S');if((current.requested||current.deliveryConfirmed||current.received)&&price!==line.priceCents)throw Error('Unit price on committed materials cannot change');Object.assign(line,{confirmedQty:n,priceCents:price,sd,sor,ocDate:row.date,originalAmountCents:n*price});for(const request of s.requests)for(const item of request.lines.filter(item=>item.lineId===line.id)){item.sd=sd;item.sor=sor;}}
           s.ocs.push({id:randomUUID(),action:'edit',hash:b.hash||'',filename:b.filename||'',attachment:b.attachment,lines:b.lines,userId:user.id,at:new Date().toISOString()});
         }
         else if(action==='po-projects'){
@@ -350,7 +388,7 @@ function createOol(ctx) {
         else if(action==='undo-split'){
           const l=find(b.id);
           if(l.confirmedQty||s.requests.some(r=>r.lines.some(x=>x.lineId===l.id))||s.receipts.some(r=>r.allocations.some(a=>a.lineId===l.id)))throw Error('Only an unconfirmed split without delivery activity can be merged back');
-          const sameGroup=x=>x.id!==l.id&&x.poId===l.poId&&x.poNo===l.poNo&&norm(x.model)===norm(l.model)&&(l.poLineId?x.poLineId===l.poLineId:!!l.sourceKey&&x.sourceKey===l.sourceKey);
+          const sameGroup=x=>x.id!==l.id&&x.poId===l.poId&&x.poNo===l.poNo&&norm(x.poModel||x.model)===norm(l.poModel||l.model)&&(l.poLineId?x.poLineId===l.poLineId:!!l.sourceKey&&x.sourceKey===l.sourceKey);
           const parent=l.splitFromId?s.lines.find(x=>x.id===l.splitFromId&&sameGroup(x)):s.lines.find(x=>sameGroup(x)&&l.poOrderedQty);
           if(!parent||(!l.splitFromId&&s.lines.indexOf(parent)>s.lines.indexOf(l)))throw Error('Original split line is unavailable');
           parent.orderQty+=l.orderQty;
@@ -376,18 +414,19 @@ function createOol(ctx) {
                 const original=l.poOrderedQty||l.orderQty;l.orderQty-=n;l.poOrderedQty=original;
                 destination={...l,id:randomUUID(),splitFromId:l.id,sourceKey:undefined,supplierItem:undefined,orderQty:n,confirmedQty:0,originalAmountCents:undefined};s.lines.push(destination);
               }
+              setOcModel(s,destination,row.model);
               Object.assign(destination,{confirmedQty:n,sd,sor,priceCents:price,ocDate:b.date,originalAmountCents:n*price});
               appliedLines.push({...row,id:destination.id,confirmedQty:n,sd,sor});
             }
             if(!appliedLines.length)throw Error('Enter a quantity to confirm');
           }else{
-          for(const row of b.lines){const l=find(row.id);const q=qty(row.confirmedQty);if(q>l.orderQty)throw Error('OC quantity exceeds PO quantity');const v=view.lines.find(x=>x.id===l.id);if(q<l.confirmedQty-v.available)throw Error('Revised OC is below committed or received quantity');if((v.requested||v.deliveryConfirmed||v.received) && (sdKey(row.sd??b.sd??l.sd)!==sdKey(l.sd)||(row.sor??b.sor??l.sor)!==l.sor))throw Error('References on committed lines cannot change; split the unconfirmed quantity into a separate OC line');l.confirmedQty=q;l.sd=String(row.sd??b.sd??l.sd);l.sor=String(row.sor??b.sor??l.sor);if(l.sor&&!/^5S/i.test(l.sor))throw Error('SOR must start with 5S');l.priceCents=cents(row.price);l.ocDate=b.date;if(l.originalAmountCents===undefined&&q)l.originalAmountCents=q*l.priceCents;}
+          for(const row of b.lines){const l=find(row.id);setOcModel(s,l,row.model);const q=qty(row.confirmedQty);if(q>l.orderQty)throw Error('OC quantity exceeds PO quantity');const v=view.lines.find(x=>x.id===l.id);if(q<l.confirmedQty-v.available)throw Error('Revised OC is below committed or received quantity');if((v.requested||v.deliveryConfirmed||v.received) && (sdKey(row.sd??b.sd??l.sd)!==sdKey(l.sd)||(row.sor??b.sor??l.sor)!==l.sor))throw Error('References on committed lines cannot change; split the unconfirmed quantity into a separate OC line');l.confirmedQty=q;l.sd=String(row.sd??b.sd??l.sd);l.sor=String(row.sor??b.sor??l.sor);if(l.sor&&!/^5S/i.test(l.sor))throw Error('SOR must start with 5S');l.priceCents=cents(row.price);l.ocDate=b.date;if(l.originalAmountCents===undefined&&q)l.originalAmountCents=q*l.priceCents;}
           }
           s.ocs.push({...b,lines:appliedLines,id:randomUUID(),userId:user.id,at:new Date().toISOString()});
         }else if(action==='request'){
           if(!b.token)throw Error('Missing submission identity');if(s.requests.some(r=>r.token===b.token))return;
           if(!b.lines?.length)throw Error('Select available materials');const seen=new Set();
-          const lines=b.lines.map(x=>{if(seen.has(x.lineId))throw Error('Duplicate material');seen.add(x.lineId);const l=view.lines.find(l=>l.id===x.lineId);const n=qty(x.qty);if(!l||!n||n>(l.requestable??l.available))throw Error('Requested quantity exceeds current availability');return {id:randomUUID(),lineId:l.id,qty:n,confirmed:0,cancelled:0,priceCents:l.priceCents,sd:l.sd,sor:l.sor,poNo:l.poNo,model:l.model,project:l.project,location:String(x.location||''),contact:String(x.contact||''),date:String(x.date||'')};});
+          const lines=b.lines.map(x=>{if(seen.has(x.lineId))throw Error('Duplicate material');seen.add(x.lineId);const l=view.lines.find(l=>l.id===x.lineId);const n=qty(x.qty);if(!l||!n||n>(l.requestable??l.available))throw Error('Requested quantity exceeds current availability');return {id:randomUUID(),lineId:l.id,qty:n,confirmed:0,cancelled:0,priceCents:l.priceCents,sd:l.sd,sor:l.sor,poNo:l.poNo,model:l.model,...(l.poModel?{poModel:l.poModel}:{}),...(l.modelAliases?{modelAliases:[...l.modelAliases]}:{}),project:l.project,location:String(x.location||''),contact:String(x.contact||''),date:String(x.date||'')};});
           s.requests.unshift({id:randomUUID(),token:b.token,date:new Date().toISOString(),userId:user.id,userName:user.name,email:b.email,lines,history:[]});
         }else if(action==='confirmation'){
           const r=s.requests.find(r=>r.id===b.id);if(!r)throw Error('Request not found');if(!b.date)throw Error('Delivery confirmation date required');

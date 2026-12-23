@@ -12849,8 +12849,35 @@ function handlePurchaseMenuAction(action, idValue) {
     const supplier = (purchaseState.suppliers || []).find(item => item.id === idValue);
     if (supplier) return openPurchaseSupplierModal(supplier);
   }
-  if (action === "ool-oc") { showInventory("ool"); setTimeout(()=>window.OOL.openPurchaseOC(idValue),300); return; }
+  if (action === "ool-oc") return openPurchaseOrderConfirmation(idValue);
   if (action === "delete-po-supplier") return deletePurchaseSupplier(idValue);
+}
+
+let purchaseOcOpening=null;
+function openPurchaseOrderConfirmation(orderId) {
+  if(purchaseOcOpening)return purchaseOcOpening;
+  if(!window.OOL?.openPurchaseOC)return toast('Refresh this page to load order confirmations.');
+  const order=(purchaseState?.orders||[]).find(order=>order.id===orderId),userId=currentUser?.id;
+  if(!order)return toast('Purchase Order not found. Refresh the list and try again.');
+  const spinner=document.createElement('span');spinner.className='po-upload-spinner po-title-spinner';spinner.setAttribute('role','status');spinner.setAttribute('aria-label','Opening order confirmation');
+  document.querySelector('#pageTitle')?.append(spinner);
+  purchaseOcOpening=(async()=>{
+    try{
+      await window.OOL.openPurchaseOC(orderId,order.poNo,result=>{
+        if(currentUser?.id!==userId)return;
+        const current=(purchaseState?.orders||[]).find(item=>item.id===orderId);
+        if(!current)return;
+        const key=value=>String(value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+        const lines=(result.lines||[]).filter(line=>line.poId===orderId||key(line.poNo)===key(order.poNo));
+        current.hasOC=lines.some(line=>line.confirmedQty>0);
+        current.canEditOC=lines.some(line=>line.orderQty>0&&(line.confirmedQty<line.orderQty||line.available>0));
+        if(activeView==='purchaseOrders'&&purchaseScreen==='list')renderPurchaseOrders();
+      });
+      if(currentUser?.id===userId)closePurchaseOrderViewModal();
+    }catch(error){if(currentUser?.id===userId)toast(error.message||'Could not open order confirmation. Please try again.');}
+    finally{spinner.remove();purchaseOcOpening=null;}
+  })();
+  return purchaseOcOpening;
 }
 
 function purchaseOrderActionMenu(order) {
