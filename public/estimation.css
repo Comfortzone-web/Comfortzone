@@ -200,3 +200,12 @@
 .est-sheet-tools select[data-revision]{flex:0 0 auto;width:auto;min-width:128px;max-width:none;height:36px;padding:7px 28px 7px 10px;line-height:20px;white-space:nowrap;align-self:center}
 
 .est-sheet-tools>button{height:36px;flex:none}
+
+/* Drag from the serial number; keep editing cells and row controls independent. */
+.est-sheet .est-row-drag{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:32px;cursor:grab;user-select:none;border-radius:4px}
+.est-sheet .est-row-drag:hover{background:#e8f2ff;color:#075bd0}
+.est-sheet .est-row-drag:active{cursor:grabbing}
+.est-sheet .est-dragging{opacity:.45}
+.est-sheet .est-drop-before>td{box-shadow:inset 0 2px #1769e5}
+.est-sheet .est-drop-after>td{box-shadow:inset 0 -2px #1769e5}
+.est-sheet .est-drop-category>td{box-shadow:inset 0 0 0 2px #1769e5;background:#d8eaff}

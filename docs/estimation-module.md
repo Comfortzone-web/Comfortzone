@@ -6,7 +6,7 @@ Customer, project and location are independent text fields. Engineers reference 
 
 ## Run and verify
 
-- `node --test test/estimation.test.js test/estimation-ui.test.js test/maintenance.test.js`
+- `node --test test/estimation.test.js test/estimation-ui.test.js test/estimation-drag.test.js test/maintenance.test.js`
 - `node scripts/estimation-preview.cjs` starts an isolated server at http://127.0.0.1:4186/estimation. It skips `.env` and uses `tmp/estimation-preview` only. Its default local Admin login is `admin@comfortzone.local` / `admin123`.
 - With that server running, `node scripts/estimation-smoke.cjs` verifies authentication, static routes, actual Excel ZIP files, saving, register totals and deep links using disposable preview records.
 
@@ -29,6 +29,8 @@ CSV/XLSX imports auto-map named columns and require preview confirmation. Invali
 Changes autosave, with a compact synchronization indicator beside the page title. Draft edits are retained in tab session storage by user and estimation; failed material price edits are retained there too. Compatible drafts restore automatically after refreshing. Stale drafts are archived locally and the latest server copy is shown, without confirmation dialogs. Concurrent edits are not automatically merged and cannot overwrite a newer version.
 
 The shared Material Price List supports locking; locked lists reject edits and deletion in both the UI and API. Material deletion requires confirmation. Sheet row deletion does not require confirmation; category deletion does. Both grids expand with the page rather than using a short vertical scroll area.
+
+Drag a sheet row by its serial number to insert it before or after another row. Dropping onto a category header or subtotal appends it to that category and opens it. Moves retain the full item and autosave; preserved revisions remain read-only. Material suggestions and both material searches include category names. Sheet search temporarily expands matching categories without changing their saved collapse state.
 
 ## Production release
 
