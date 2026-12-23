@@ -348,6 +348,7 @@ async function init() {
   const authenticated = await loadAuth();
   if (!authenticated) return;
   applyRoleAccess();
+  if (location.pathname.startsWith("/estimation") && canAccessModule("estimation")) { await showEstimation(false); return; }
   if (isPoOnlyUser()) {
     if (location.pathname.match(/^\/projects(?:\/[^/]+)?\/?$/)) await showProjects(location.pathname.split("/")[2] || "");
     else await showProjects();
@@ -469,6 +470,7 @@ function bindShell() {
       showMaintenance(button.dataset.maintenanceView);
     });
   });
+  $("#estimationBtn").addEventListener("click", () => showEstimation());
   $("#administrationBtn").addEventListener("click", () => {
     if (!canAccessModule("administration")) return;
     if (toggleActiveSidebarGroup("administration")) return;
@@ -476,6 +478,7 @@ function bindShell() {
   });
   document.querySelectorAll("[data-administration-view]").forEach(button => button.addEventListener("click", () => {collapsedSidebarGroups.delete("administration"); showAdministration(button.dataset.administrationView);}));
   window.addEventListener("popstate", () => {
+    if(location.pathname.startsWith("/estimation") && canAccessModule("estimation"))return showEstimation(false);
     const administration = location.pathname.match(/^\/administration(?:\/(dashboard|employees|companies|vehicles|agreements|documents))?\/?$/);
     if(administration && canAccessModule("administration")) return showAdministration(administration[1]||"dashboard",false);
     const match = location.pathname.match(/^\/maintenance(?:\/(dashboard|amc|billing|schedule|work-orders|technicians|reports))?(?:\/([^/]+))?\/?$/);
@@ -709,6 +712,7 @@ function warmNavigationData() {
 }
 
 async function logout() {
+  window.estimationModule?.reset?.();
   await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
   ++workflowCacheEpoch;
   workflowListCache.clear();
@@ -757,6 +761,7 @@ function currentOolAccess(){return norm(currentUser?.role)==='ADMIN'||specialAcc
 function staffPurchasePermissions(){return appSettings?.purchaseSupplierAccess||[];}
 function canEditPurchaseSupplier(name=''){return canEditSpecialSection('purchase')||!isStaffUser()||staffPurchasePermissions().some(x=>x.edit&&(!name||String(x.supplierName).toUpperCase().replace(/[^A-Z0-9]/g,'')===String(name).toUpperCase().replace(/[^A-Z0-9]/g,'')));}
 function canAccessModule(moduleName) {
+  if(moduleName === "estimation") return ["ADMIN","MTS","POONLY"].includes(norm(currentUser?.role));
   if (specialAccessLevel(moduleName)) return true;
   if(moduleName==='inventory'&&currentOolAccess()==='view')return true;
   if(moduleName === "administration") return norm(currentUser?.role) === "ADMIN";
@@ -825,11 +830,11 @@ function applySidebarSubnavVisibility() {
 
 function applyRoleAccess() {
   const poOnly = isPoOnlyUser();
-  const lockIds = ["salesDeskBtn", "newProjectBtn", "workflowCanvasBtn", "dxWorkflowBtn", "documentsBtn", "inventoryBtn", "chequeManagementBtn", "purchaseOrdersBtn", "settingsBtn", "projectsBtn", "areaCalculationBtn", "maintenanceBtn", "administrationBtn"];
+  const lockIds = ["estimationBtn","salesDeskBtn", "newProjectBtn", "workflowCanvasBtn", "dxWorkflowBtn", "documentsBtn", "inventoryBtn", "chequeManagementBtn", "purchaseOrdersBtn", "settingsBtn", "projectsBtn", "areaCalculationBtn", "maintenanceBtn", "administrationBtn"];
   lockIds.forEach(id => {
     const button = document.getElementById(id);
     if (!button) return;
-    const locked = !canAccessModule(id === "administrationBtn" ? "administration" : id === "maintenanceBtn" ? "maintenance" : id === "settingsBtn" ? "settings"
+    const locked = !canAccessModule(id === "estimationBtn" ? "estimation" : id === "administrationBtn" ? "administration" : id === "maintenanceBtn" ? "maintenance" : id === "settingsBtn" ? "settings"
       : id === "projectsBtn" ? "projects" : id === "areaCalculationBtn" ? "area"
       : id === "purchaseOrdersBtn" ? "purchase"
       : id === "chequeManagementBtn" ? "cheques"
@@ -16819,4 +16824,14 @@ function costingWorkbookBlob(rows, widths, title, lastRow) {
   const files = { "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`, "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`, "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${workbookEscapeXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`, "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`, "xl/styles.xml": areaCalculationWorkbookStylesXml(), "xl/worksheets/sheet1.xml": xml };
   files["xl/styles.xml"] = areaCalculationWorkbookStylesXml(true);
   return new Blob([workbookZip(files)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+async function showEstimation(navigate=true){
+ if(!canAccessModule('estimation'))return;
+ activeView='estimation';hideProjectManagementView();setCanvasActionsVisible(false);
+ ['canvasView','documentsView','inventoryView','purchaseOrdersView','areaCalculationView','salesDeskView','settingsView','chequeManagementView','administrationView'].forEach(id=>$('#'+id)?.classList.add('hidden'));
+ $('#estimationView').classList.remove('hidden');$('.app-shell').classList.add('estimation-mode');
+ document.querySelectorAll('.sidebar .nav-button,.sidebar .subnav button').forEach(b=>b.classList.remove('active'));$('#estimationBtn').classList.add('active');applySidebarSubnavVisibility();
+ if(navigate)history.pushState({},'', '/estimation');
+ await window.estimationModule.open(currentUser);
 }

@@ -107,6 +107,7 @@ const privateChequeClient = USE_SUPABASE && SUPABASE_CHEQUE_STORAGE_KEY
 const administrationKey = process.env.SUPABASE_ADMINISTRATION_KEY || SUPABASE_CHEQUE_STORAGE_KEY;
 const administrationClient = USE_SUPABASE && administrationKey
   ? createClient(SUPABASE_URL, administrationKey, { auth: { persistSession: false, autoRefreshToken: false } }) : null;
+const estimationApi = require('./estimation-api').createEstimationApi({dataDir:DATA,client:administrationClient,remote:USE_SUPABASE||!!process.env.VERCEL,send,readJson,readSettings,csv:csvTableRows,xlsx:xlsxTableRows,workbook:generateTableWorkbook});
 const administrationApi = require('./administration').createAdministration({
   dataDir: DATA, client: administrationClient, remote: USE_SUPABASE || !!process.env.VERCEL, send, readJson, parseMultipart,
   readSettings, collect: async req => {
@@ -3432,7 +3433,7 @@ function serveStatic(req, res) {
   const urlPath = decodeURIComponent(new URL(req.url, `http://${req.headers.host}`).pathname);
   const target = urlPath === "/field" || urlPath === "/field/"
     ? path.join(PUBLIC, "field", "index.html")
-    : urlPath === "/" || urlPath === "/administration" || urlPath.startsWith("/administration/") || urlPath === "/projects" || urlPath.startsWith("/projects/") || urlPath === "/maintenance" || urlPath.startsWith("/maintenance/")
+    : urlPath === "/" || urlPath === "/estimation" || urlPath.startsWith("/estimation/") || urlPath === "/administration" || urlPath.startsWith("/administration/") || urlPath === "/projects" || urlPath.startsWith("/projects/") || urlPath === "/maintenance" || urlPath.startsWith("/maintenance/")
     ? path.join(PUBLIC, "index.html")
     : path.join(PUBLIC, urlPath);
   const normalized = path.normalize(target);
@@ -4051,6 +4052,7 @@ async function handleApi(req, res) {
     await writeSettings(settings);
     return send(res, 200, { settings: publicSettings(settings, user) });
   }
+  if(url.pathname==='/api/estimation'||url.pathname.startsWith('/api/estimation/'))return estimationApi.route(req,res,url,signedInUser);
   const delegated = delegatedRequest(user, url.pathname, req.method);
   if (delegated.denied) return sendForbidden(res);
   user = delegated.user;
