@@ -13,14 +13,8 @@ function createEstimationApi(ctx){
     const body=await ctx.readJson(req);if(typeof body.content!=='string'||body.content.length>14000000)D.fail('Upload must be under 10 MB.');
     const bytes=Buffer.from(body.content,'base64');const rows=/\.csv$/i.test(body.filename)?ctx.csv(bytes.toString('utf8')):/\.xlsx$/i.test(body.filename)?ctx.xlsx(bytes):D.fail('Choose .xlsx or .csv.');
     if(rows.length>5001)D.fail('Import at most 5,000 rows.');
-    const aliases={category:['category','section'],description:['productdescription','productmaterialdescription','materialworkdescription','materialdescription','description','product','material'],unit:['unit','uom'],qty:['qty','quantity','boqqty'],supplyRate:['supplyrate','supplyrateaed'],installRate:['installationrate','installrate','installationrateaed','installrateaed'],supplier:['supplier']};
-    const norm=v=>String(v||'').toLowerCase().replace(/[^a-z]/g,'');let header=rows.findIndex(r=>r.some(v=>aliases.description.includes(norm(v))));if(header<0)D.fail('A Product Description or Description column is required.');
-    const columns=Object.fromEntries(Object.entries(aliases).map(([k,vs])=>[k,rows[header].findIndex(v=>vs.includes(norm(v)))]));
-    const state=await store.read();const preview=rows.slice(header+1).filter(r=>r.some(v=>String(v??'').trim())).map((r,index)=>{const v=Object.fromEntries(Object.entries(columns).map(([k,i])=>[k,i<0?'':r[i]]));v.category=D.text(v.category)||'General Works';v.description=D.text(v.description);v.unit=D.text(v.unit);let error='';try{if(!v.description||!v.unit)D.fail('Description and unit required');v.qty=D.number(v.qty||0);v.supplyRate=D.number(v.supplyRate,true);v.installRate=D.number(v.installRate,true);}catch(e){error=e.message;}
-    const matches=state.prices.filter(p=>D.key(p.description)===D.key(v.description)&&D.key(p.unit)===D.key(v.unit));const match=matches.length===1?matches[0]:null;
-    if(body.kind==='boq'&&match){v.supplyRate=match.supplyRate;v.installRate=match.installRate;v.priceId=match.id;}
-    return {...v,row:header+index+2,error,matched:!!match,duplicate:state.prices.some(p=>D.duplicateKey(p)===D.duplicateKey(v))};});
-    return ctx.send(res,200,{preview,columns});
+    const state=await store.read();
+    return ctx.send(res,200,require('./estimation-import').previewRows(rows,state.prices,body.kind));
    }
    if(suffix==='/template'&&method==='GET')return workbook(res,{title:'Material Prices',columns:['Category','Product Description','Unit','Supply Rate','Installation Rate','Supplier'],rows:[]},'Material Price Template.xlsx');
    if(suffix===''&&method==='GET'){const s=await store.read();return ctx.send(res,200,{estimations:s.estimations.filter(e=>D.visible(u,e)).map(summary),users,defaults:D.defaults});}

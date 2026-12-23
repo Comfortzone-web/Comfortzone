@@ -6,7 +6,7 @@ Customer, project and location are independent text fields. Engineers reference 
 
 ## Run and verify
 
-- `node --test test/estimation.test.js test/estimation-ui.test.js test/estimation-drag.test.js test/maintenance.test.js`
+- `node --test test/estimation.test.js test/estimation-ui.test.js test/estimation-drag.test.js test/estimation-import.test.js test/maintenance.test.js`
 - `node scripts/estimation-preview.cjs` starts an isolated server at http://127.0.0.1:4186/estimation. It skips `.env` and uses `tmp/estimation-preview` only. Its default local Admin login is `admin@comfortzone.local` / `admin123`.
 - With that server running, `node scripts/estimation-smoke.cjs` verifies authentication, static routes, actual Excel ZIP files, saving, register totals and deep links using disposable preview records.
 
@@ -24,7 +24,7 @@ Local mode uses atomic rename and a filesystem lock. Remote mode inserts only th
 
 Calculations round each supply/installation amount to two decimal places before summing. Missing rates are null, distinct from explicit zero. Provisional totals are marked; missing prices prevent leaving Draft. Materials autocomplete from an in-memory master cache, with keyboard selection. Category controls support add, rename, move, delete and collapse. Material grid cells edit inline, support rectangular paste, and Ctrl+Delete removes a material. Sheet rows offer duplicate, move, remove and optional save to master prices.
 
-CSV/XLSX imports auto-map named columns and require preview confirmation. Invalid rows block import. Exact description/unit BOQ matches use master rates only when unambiguous. Missing/unmatched rates stay visible for review. Price duplicate identity includes category, description, unit and supplier; imports can preserve or update existing prices. Requests are limited to 10 MB encoded content and 5,000 imported rows. The preview currently shows every imported row, which may be slow near the limit.
+CSV/XLSX imports auto-map common column names and require preview confirmation. BOQ imports accept material names alone, including headerless lists with an optional serial-number column. Units, quantities and rates are optional; invalid numeric values become blanks with a review note. Rows without a material name are skipped. Exact, unambiguous master matches can fill missing values; explicit file prices, including zero, are preserved. Imported rows append to the sheet and autosave as a draft. Material Price List imports still validate description and unit. Price duplicate identity includes category, description, unit and supplier; imports can preserve or update existing prices. Requests are limited to 10 MB encoded content and 5,000 imported rows. The preview currently shows every imported row, which may be slow near the limit.
 
 Changes autosave, with a compact synchronization indicator beside the page title. Draft edits are retained in tab session storage by user and estimation; failed material price edits are retained there too. Compatible drafts restore automatically after refreshing. Stale drafts are archived locally and the latest server copy is shown, without confirmation dialogs. Concurrent edits are not automatically merged and cannot overwrite a newer version.
 
