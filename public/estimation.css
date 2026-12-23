@@ -78,6 +78,10 @@
 .est-sync-indicator svg{width:16px;height:16px}
 .est-sync-indicator[data-sync=pending]{color:#aa7d3f}
 .est-sync-indicator[data-sync=saving]{color:#397bcc}
+.est-sync-indicator[hidden]{display:none}
+.est-sync-indicator[data-sync=saving] svg{animation:estimation-sync-spin .9s linear infinite}
+@keyframes estimation-sync-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.est-sync-indicator[data-sync=saving] svg{animation:none}}
 #estimationRoot .est-sheet-menu [hidden]{display:none}
 
 .est-sheet-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}

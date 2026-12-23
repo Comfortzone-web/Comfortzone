@@ -700,6 +700,8 @@ function warmViewData() {
 
 function warmNavigationData() {
   const run = () => {
+    if (canAccessModule("estimation"))
+      window.estimationModule?.warm?.(currentUser)?.catch(() => {});
     if (canAccessModule("maintenance") && activeView !== "maintenance")
       window.maintenanceModule?.prefetch?.()?.catch(() => {});
     if (canAccessModule("projects") && activeView !== "projects")
