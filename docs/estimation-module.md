@@ -32,6 +32,8 @@ The shared Material Price List supports locking; locked lists reject edits and d
 
 Drag a sheet row by its serial number to insert it before or after another row. Dropping onto a category header or subtotal appends it to that category and opens it. Moves retain the full item and autosave; preserved revisions remain read-only. Material suggestions and both material searches include category names. Sheet search temporarily expands matching categories without changing their saved collapse state.
 
+BOQ import recognizes standalone section labels (including DUCT and known material categories); uppercase standalone labels are also recognized in tables containing units, quantities or rates. These labels set the category for subsequent materials and are excluded from material rows. Consecutive umbrella labels such as HVAC followed by DUCT do not create empty categories. An explicit per-row Category value takes precedence. Known master material descriptions and uppercase name-only material lists remain materials. The preview groups the imported materials beneath their detected categories before confirmation. Existing category names match without regard to case.
+
 ## Production release
 
 Deploy code separately from local runtime JSON. Configure the existing project's private service credential in `SUPABASE_ADMINISTRATION_KEY` for Production; do not change the existing `SUPABASE_KEY` or `SUPABASE_URL`. Without the private credential, Estimation returns 503. Never expose this key to browser code or commit it.
