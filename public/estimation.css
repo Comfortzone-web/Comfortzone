@@ -140,6 +140,13 @@
 .est-register th:nth-child(1){width:9%}.est-register th:nth-child(2){width:13%}.est-register th:nth-child(3){width:15%}.est-register th:nth-child(4){width:9%}.est-register th:nth-child(5){width:9%}.est-register th:nth-child(6){width:4%}.est-register th:nth-child(7),.est-register th:nth-child(8){width:11%}.est-register th:nth-child(9){width:10%}.est-register th:nth-child(10){width:6%}.est-register th:nth-child(11){width:3%}
 .est-register td:nth-child(1),.est-register td:nth-child(4),.est-register td:nth-child(6){white-space:nowrap;font-variant-numeric:tabular-nums}
 .est-register .est-link{font-weight:600;line-height:1.5;white-space:normal!important}
+/* Keep long names inside their columns and let the row grow naturally. */
+#estimationRoot .est-register td:nth-child(2),#estimationRoot .est-register td:nth-child(3){white-space:normal!important;overflow-wrap:anywhere;word-break:normal;font-size:clamp(11px,.8vw,12px);line-height:1.5}
+#estimationRoot .est-register td:nth-child(2) .est-link{display:block;width:100%;max-width:100%;min-width:0;height:auto;box-sizing:border-box;white-space:normal!important;overflow-wrap:anywhere;word-break:normal;font-size:inherit}
+.est-register tbody tr:nth-child(even)>td:not(.supply):not(.install):not(.sum){background-color:#f3f8fe}
+.est-register tbody tr:nth-child(even)>td.supply{background-color:#fff6dd}
+.est-register tbody tr:nth-child(even)>td.install{background-color:#ffede5}
+.est-register tbody tr:nth-child(even)>td.sum{background-color:#e3effd}
 .est-register .est-badge{padding:4px 7px}
 .est-register .est-error{margin-top:3px;font-size:10px;font-weight:400}
 .est-register-menu>summary{display:grid;place-items:center;width:26px;height:28px;padding:5px;border-radius:4px;color:#46698f;list-style:none}
