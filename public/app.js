@@ -2222,7 +2222,8 @@ function syncSalesDeskTopbar() {
   const config = salesDeskTopbarConfig();
   document.querySelector(".topbar")?.classList.toggle("quotation-shell", !!config);
   if (config) {
-    $("#pageTitle").innerHTML = `<span>Sales Desk</span><b>&lt;</b><strong>${escapeHtml(config.title)}</strong>`;
+    const importing=salesDeskScreen==='costing'&&window.CostingMaterialImport?.isBusy(currentUser?.id);
+    $("#pageTitle").innerHTML = `<span>Sales Desk</span><b>&lt;</b><strong>${escapeHtml(config.title)}</strong>${importing?'<span class="costing-import-title-progress" role="status" aria-label="Reading imported materials" title="Reading and matching imported materials…"><i class="po-upload-spinner" aria-hidden="true"></i></span>':''}`;
     $("#projectMeta").textContent = config.subtitle;
   } else {
     $("#pageTitle").textContent = "Sales Desk";
@@ -2235,7 +2236,7 @@ function costingPriceListAvailable() {
 }
 
 function costingTopbarActions() {
-  return `<button class="sales-primary costing-new-button" data-costing-action="new-sheet"><img src="/assets/maintenance-icons/plus.svg" alt="">New Costing</button><button class="sales-secondary" data-costing-action="show-all-sheets"><img src="/assets/maintenance-icons/list.svg" alt="">All Costing Sheets</button>${costingPriceListAvailable() ? `<button class="sales-secondary" data-costing-action="show-prices">Price List</button>` : ""}<div class="row-menu costing-top-menu"><button class="sales-secondary costing-top-menu-button" data-row-menu title="More costing actions" aria-label="More costing actions"><img src="/assets/maintenance-icons/ellipsis.svg" alt=""></button><div class="row-menu-list hidden"><button data-costing-action="export-costing">Export Excel</button></div></div>`;
+  return `<button class="sales-primary costing-new-button" data-costing-action="new-sheet"><img src="/assets/maintenance-icons/plus.svg" alt="">New Costing</button><button class="sales-secondary" data-costing-action="show-all-sheets"><img src="/assets/maintenance-icons/list.svg" alt="">All Costing Sheets</button>${costingPriceListAvailable() ? `<button class="sales-secondary" data-costing-action="show-prices">Price List</button>` : ""}<div class="row-menu costing-top-menu"><button class="sales-secondary costing-top-menu-button" data-row-menu title="More costing actions" aria-label="More costing actions"><img src="/assets/maintenance-icons/ellipsis.svg" alt=""></button><div class="row-menu-list hidden"><button data-costing-action="import-materials">Import</button><button data-costing-action="export-costing">Export Excel</button></div></div>`;
 }
 
 function inventoryTopbarConfig() {
@@ -16639,6 +16640,7 @@ async function handleCostingClick(action, target) {
     costingState = costingState || { priceItems: [], sheets: [] };
     costingState.sheets.unshift(sheet); costingActiveSheetId = sheet.id; return renderSalesDesk();
   }
+  if (action === "import-materials") return openCostingMaterialImport();
   if (action === "add-row") { const sheet = activeCostingOrDraft(); sheet.rows.push({ id: costingId(), model: "", qty: 1, listPrice: 0, multiplier: 1, costPrice: 0, finalPrice: 0, increasedFinalPrice: 0, sellingPrice: 0, priceSource: "Price List" }); scheduleCostingSave(); return renderSalesDesk(); }
   if (action === "remove-row") {
     const sheet = activeCostingOrDraft();
@@ -16674,6 +16676,31 @@ async function saveCostingPrice(item) {
   costingState = await api("/api/costing/price-items", { method: "POST", body: JSON.stringify(item) });
   costingLoadedAt = Date.now();
   renderSalesDesk();
+}
+
+function openCostingMaterialImport() {
+  document.querySelectorAll(".costing-top-menu .row-menu-list").forEach(menu=>menu.classList.add("hidden"));
+  const sheet=activeCostingOrDraft(),userId=currentUser?.id;
+  if(!window.CostingMaterialImport)return toast('Refresh this page to load material import.');
+  const findPrice=material=>window.CostingMaterialImport.findPrice(material,costingState?.priceItems||[]);
+  window.CostingMaterialImport.open({
+    api,userId,sheetId:sheet.id,findPrice,
+    isCurrentUser:()=>currentUser?.id===userId,
+    onBusyChange:()=>{if(activeView==='salesDesk'&&salesDeskScreen==='costing')syncSalesDeskTopbar();},
+    onError:message=>toast(message),
+    onSuccess:(count,missing,notes)=>toast(`${count} material${count===1?'':'s'} imported${missing?`. ${missing} need a unit price`:''}${notes.includes('Missing quantities default')?'. Check quantities; missing values defaulted to 1.':''}`),
+    apply(items){
+      const target=(costingState?.sheets||[]).find(item=>item.id===sheet.id);
+      if(!target)throw Error('The original Costing Sheet is no longer available. Open it and import again.');
+      const rows=window.CostingMaterialImport.buildRows(items,target.defaultMargin,costingId,findPrice);
+      target.rows=[...target.rows.filter(row=>String(row.model||'').trim()),...rows];
+      appendCostingRowForListedModel(target);
+      if(costingActiveSheetId===target.id){
+        scheduleCostingSave();
+        if(activeView==='salesDesk'&&salesDeskScreen==='costing')renderSalesDesk();
+      }
+    }
+  });
 }
 
 async function importCostingPriceList(file) {

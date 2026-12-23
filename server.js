@@ -4369,6 +4369,30 @@ async function handleApi(req, res) {
     return send(res, 200, await costingViewResponse(store, user));
   }
 
+  if (req.method === "POST" && url.pathname === "/api/costing/import") {
+    if (!isAdmin(user) && !isStaff(user)) return sendForbidden(res);
+    const importer = require('./costing-import');
+    try {
+      const parts = parseMultipart(await collect(req), req.headers['content-type'] || '');
+      const file = parts.find(part => part.filename);
+      importer.validateFile(file);
+      if (!process.env.OPENAI_API_KEY) return send(res, 503, { error: 'AI import is not configured on this server.' });
+      const content = importer.extractionContent(file, (source, extension) => {
+        if (extension === 'csv') return source.body.toString('utf8');
+        const entries = xlsxZipEntries(source.body);
+        const paths = [...entries.keys()].filter(name => /^xl\/worksheets\/sheet\d+\.xml$/.test(name)).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+        if (!paths.length) throw Object.assign(new Error('No worksheets were found in this Excel file.'), { status: 400 });
+        return JSON.stringify(paths.map(name => ({ worksheet: name, rows: xlsxTableRows(source.body, name, entries) })));
+      });
+      let extracted;
+      try { extracted = await callOpenAIJson('costing_material_import', importer.schema, content); }
+      catch { return send(res, 502, { error: 'AI could not read this material list. Try again with a clearer file.' }); }
+      return send(res, 200, importer.normalizeExtraction(extracted));
+    } catch (error) {
+      return send(res, [400, 413, 415, 422].includes(error.status) ? error.status : 400, { error: error.status ? error.message : 'This file could not be read. Choose a valid material list.' });
+    }
+  }
+
   if (req.method === "POST" && url.pathname === "/api/costing/price-items/import") {
     const store = await readCostingSheets();
     if (store.settings.priceListLocked) return send(res, 423, { error: "Price List is locked in Settings." });
