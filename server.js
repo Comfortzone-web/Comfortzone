@@ -1937,23 +1937,10 @@ function salesProjectStatusView(store, project, inventory) {
 async function salesCrmView(store, user, inventoryOverride) {
   const [inventory, appSettings] = await Promise.all([inventoryOverride || readInventory(), readSettings()]);
   const staff = isStaff(user);
-  const quotationsByEnquiry = new Map();
-  for (const quote of store.quotations) {
-    const enquiryKey = inventoryNorm(quote.warranty || quote.enquiryNo);
-    if (!enquiryKey) continue;
-    const matches = quotationsByEnquiry.get(enquiryKey) || [];
-    matches.push(quote);
-    quotationsByEnquiry.set(enquiryKey, matches);
-  }
-  const claimedQuoteNos = new Set(store.leads.map(lead => inventoryNorm(lead.quoteNo)).filter(Boolean));
+  const latestQuotations = latestSalesQuotationVersions(store.quotations);
   const leadsWithLinkedQuotations = store.leads.map(lead => {
-    if (lead.quoteNo) return lead;
-    const matches = quotationsByEnquiry.get(inventoryNorm(lead.enquiryNo)) || [];
-    if (matches.length !== 1) return lead;
-    const quote = matches[0];
-    if (inventoryNorm(quote.customer) !== inventoryNorm(lead.customer)
-      || staff && !staffOwns(quote, user)
-      || claimedQuoteNos.has(inventoryNorm(quote.no || quote.quotationNo))) return lead;
+    const quote = latestQuotationForEnquiry(store.quotations, lead, latestQuotations);
+    if (!quote || staff && !staffOwns(quote, user)) return lead;
     const linked = { ...lead };
     fillEnquiryFromQuotation(linked, quote);
     return linked;
@@ -3173,6 +3160,44 @@ function salesQuotationTotal(quote) {
   return Math.round((taxable + taxable * 0.05) * 100) / 100;
 }
 
+// Resolve links without rewriting original quotations or their historical enquiry references.
+function salesQuotationGroupKey(quote) {
+  return cleanCell(quote.baseQuotationNo || quote.no || quote.quotationNo).replace(/-R\d+$/i, '').toLowerCase() || `id:${quote.id || ''}`;
+}
+
+function latestSalesQuotationVersions(quotations) {
+  const latest = new Map();
+  for (const quote of quotations) {
+    const key = salesQuotationGroupKey(quote), previous = latest.get(key);
+    const difference = previous ? quotationRevisionNo(quote) - quotationRevisionNo(previous) : 0;
+    if (!previous || difference > 0 || difference === 0
+      && (Date.parse(quote.createdAt || quote.updatedAt) || 0) > (Date.parse(previous.createdAt || previous.updatedAt) || 0)) latest.set(key, quote);
+  }
+  return latest;
+}
+
+function latestSalesQuotation(quotations, quote) {
+  return quote && latestSalesQuotationVersions(quotations).get(salesQuotationGroupKey(quote));
+}
+
+function sameSalesQuotationGroup(a, b) {
+  return !!a && !!b && salesQuotationGroupKey(a) === salesQuotationGroupKey(b);
+}
+
+function latestQuotationForEnquiry(quotations, lead, latestVersions = latestSalesQuotationVersions(quotations)) {
+  const selected = lead.quoteNo && quotations.find(quote => inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(lead.quoteNo));
+  const latest = selected && latestVersions.get(salesQuotationGroupKey(selected));
+  if (latest) {
+    if (inventoryNorm(latest.customer) !== inventoryNorm(lead.customer)) return null;
+    const enquiryNo = cleanCell(latest.warranty || latest.enquiryNo);
+    return !enquiryNo || inventoryNorm(enquiryNo) === inventoryNorm(lead.enquiryNo) ? latest : null;
+  }
+  const matches = [...latestVersions.values()].filter(quote =>
+    lead.enquiryNo && inventoryNorm(quote.warranty || quote.enquiryNo) === inventoryNorm(lead.enquiryNo)
+    && inventoryNorm(quote.customer) === inventoryNorm(lead.customer));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function fillEnquiryFromQuotation(lead, quote) {
   lead.quoteNo = cleanCell(quote.no || quote.quotationNo || "");
   lead.quotedDate = cleanCell(quote.date || quote.quotationDate || "");
@@ -4288,7 +4313,7 @@ async function handleApi(req, res) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/purchase-orders") {
-    const store=purchaseOrderView(await readPurchaseOrders(),user);await oolApi.ready;const oolHelpers=require('./ool'),ocState=oolHelpers.balances(await oolApi.read());return send(res,200,{...store,orders:store.orders.map(order=>{const lines=ocState.lines.filter(line=>line.poId===order.id||oolHelpers.poMatchKey(line.poNo)===oolHelpers.poMatchKey(order.poNo));return {...order,hasOC:lines.some(line=>line.confirmedQty>0),canEditOC:!lines.length||lines.some(line=>line.orderQty>0&&(line.confirmedQty<line.orderQty||line.available>0))};})});
+    const store=purchaseOrderView(await readPurchaseOrders(),user);await oolApi.ready;const oolHelpers=require('./ool'),ocState=oolHelpers.balances(await oolApi.read());return send(res,200,{...store,orders:store.orders.map(order=>{const lines=ocState.lines.filter(line=>line.poId===order.id||!!order.poNo&&oolHelpers.poFamilyKey(line.poNo)===oolHelpers.poFamilyKey(order));return {...order,hasOC:lines.some(line=>line.confirmedQty>0),canEditOC:!lines.length||lines.some(line=>line.orderQty>0&&(line.confirmedQty<line.orderQty||line.available>0))};})});
   }
 
   if (req.method === "GET" && url.pathname === "/api/sales-crm") {
@@ -4927,11 +4952,14 @@ async function handleApi(req, res) {
       const duplicate = store.leads.some((lead, index) => index !== existingIndex
         && inventoryNorm(lead.enquiryNo) === inventoryNorm(item.enquiryNo));
       if (duplicate) return send(res, 409, { error: `Enquiry number ${item.enquiryNo} already exists` });
-      const linkedQuote = item.quoteNo && store.quotations.find(quote => inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(item.quoteNo));
+      const selectedQuote = item.quoteNo && store.quotations.find(quote => inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(item.quoteNo));
+      const linkedQuote = latestSalesQuotation(store.quotations, selectedQuote);
       if (linkedQuote) {
+        if (isStaff(user) && !staffOwns(linkedQuote, user)) return sendForbidden(res);
+        item.quoteNo = linkedQuote.no || linkedQuote.quotationNo;
         if (inventoryNorm(linkedQuote.customer) !== inventoryNorm(item.customer)) return send(res, 409, { error: "Quotation belongs to a different customer." });
         const assignedLead = store.leads.find(lead => lead.id !== item.id && (
-          inventoryNorm(lead.quoteNo) === inventoryNorm(item.quoteNo)
+          sameSalesQuotationGroup(store.quotations.find(quote => inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(lead.quoteNo)), linkedQuote)
           || (linkedQuote.warranty && inventoryNorm(lead.enquiryNo) === inventoryNorm(linkedQuote.warranty))
         ));
         if (assignedLead) return send(res, 409, { error: `Quotation ${item.quoteNo} is already linked to another enquiry.` });
@@ -4940,13 +4968,17 @@ async function handleApi(req, res) {
     if (collection === "quotations") {
       const enquiryNo = cleanCell(Object.prototype.hasOwnProperty.call(rawItem, "warranty") ? rawItem.warranty : rawItem.enquiryNo);
       const linkedLead = enquiryNo && store.leads.find(lead => inventoryNorm(lead.enquiryNo) === inventoryNorm(enquiryNo));
+      if (enquiryNo && store.quotations.some(quote => quote.id !== item.id
+        && inventoryNorm(quote.warranty || quote.enquiryNo) === inventoryNorm(enquiryNo)
+        && !sameSalesQuotationGroup(quote, item))) {
+        return send(res, 409, { error: `Enquiry ${enquiryNo} is already linked to another quotation.` });
+      }
       if (linkedLead) {
+        if (isStaff(user) && !staffOwns(linkedLead, user)) return sendForbidden(res);
         if (inventoryNorm(linkedLead.customer) !== inventoryNorm(item.customer)) return send(res, 409, { error: "Enquiry belongs to a different customer." });
         const previousNo = existingIndex >= 0 ? store.quotations[existingIndex].no || store.quotations[existingIndex].quotationNo : "";
-        if (linkedLead.quoteNo && ![item.no, previousNo].some(no => no && inventoryNorm(no) === inventoryNorm(linkedLead.quoteNo))) {
-          return send(res, 409, { error: `Enquiry ${enquiryNo} is already linked to another quotation.` });
-        }
-        if (store.quotations.some(quote => quote.id !== item.id && inventoryNorm(quote.warranty || quote.enquiryNo) === inventoryNorm(enquiryNo))) {
+        if (linkedLead.quoteNo && ![item.no, previousNo].some(no => no && inventoryNorm(no) === inventoryNorm(linkedLead.quoteNo))
+          && !sameSalesQuotationGroup(item, store.quotations.find(quote => inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(linkedLead.quoteNo)))) {
           return send(res, 409, { error: `Enquiry ${enquiryNo} is already linked to another quotation.` });
         }
         if (store.leads.some(lead => lead.id !== linkedLead.id && inventoryNorm(lead.quoteNo) === inventoryNorm(item.no))) {
@@ -4992,7 +5024,8 @@ async function handleApi(req, res) {
         || !enquiryNo && previousItem.sourceLeadId)) {
         const oldLead = store.leads.find(lead => lead.id === previousItem.sourceLeadId
           || previousItem.warranty && inventoryNorm(lead.enquiryNo) === inventoryNorm(previousItem.warranty));
-        if (oldLead && (!oldLead.quoteNo || inventoryNorm(oldLead.quoteNo) === inventoryNorm(previousItem.no || previousItem.quotationNo))) {
+        if (oldLead && latestSalesQuotation(store.quotations, item)?.id === item.id
+          && (!oldLead.quoteNo || sameSalesQuotationGroup(previousItem, store.quotations.find(quote => inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(oldLead.quoteNo))))) {
           clearEnquiryQuotationDetails(oldLead);
           unlinkedLeads.push(oldLead);
         }
@@ -5000,18 +5033,26 @@ async function handleApi(req, res) {
       if (!enquiryNo) item.sourceLeadId = "";
       linkedLead = enquiryNo && store.leads.find(lead => inventoryNorm(lead.enquiryNo) === inventoryNorm(enquiryNo)
         && (!isStaff(user) || staffOwns(lead, user)));
-      if (linkedLead) fillEnquiryFromQuotation(linkedLead, item);
+      if (linkedLead) {
+        const latest = latestSalesQuotation(store.quotations, item);
+        if (latest && inventoryNorm(latest.customer) === inventoryNorm(linkedLead.customer)
+          && inventoryNorm(latest.warranty || latest.enquiryNo) === inventoryNorm(enquiryNo)
+          && (!isStaff(user) || staffOwns(latest, user))) fillEnquiryFromQuotation(linkedLead, latest);
+        else linkedLead = null;
+      }
     }
     if (collection === "leads") {
-      const oldQuote = previousItem && (store.quotations.find(quote => previousItem.quoteNo
+      const oldQuote = previousItem && latestSalesQuotation(store.quotations, (store.quotations.find(quote => previousItem.quoteNo
         && inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(previousItem.quoteNo)
         && (!isStaff(user) || staffOwns(quote, user)))
         || store.quotations.find(quote => quote.warranty
           && inventoryNorm(quote.warranty) === inventoryNorm(previousItem.enquiryNo)
-          && (!isStaff(user) || staffOwns(quote, user))));
+          && (!isStaff(user) || staffOwns(quote, user)))));
       if (previousItem && inventoryNorm(oldQuote?.no || previousItem.quoteNo) !== inventoryNorm(item.quoteNo)) {
-        if (oldQuote && inventoryNorm(oldQuote.warranty) === inventoryNorm(previousItem.enquiryNo)) oldQuote.warranty = "";
-        if (oldQuote?.sourceLeadId === item.id) oldQuote.sourceLeadId = "";
+        if (oldQuote && (!isStaff(user) || staffOwns(oldQuote, user))) {
+          if (inventoryNorm(oldQuote.warranty) === inventoryNorm(previousItem.enquiryNo)) oldQuote.warranty = "";
+          if (oldQuote.sourceLeadId === item.id) oldQuote.sourceLeadId = "";
+        }
         if (!item.quoteNo) clearEnquiryQuotationDetails(item);
       }
       const linkedQuote = item.quoteNo && store.quotations.find(quote => inventoryNorm(quote.no || quote.quotationNo) === inventoryNorm(item.quoteNo)

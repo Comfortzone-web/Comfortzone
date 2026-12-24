@@ -1,0 +1,11 @@
+/* Shared hover treatment for the requested list and costing tables. */
+#salesDeskRoot .sales-project-table>tbody>tr:hover>td,
+#salesDeskRoot .order-book-table>tbody>tr:hover>td,
+#salesDeskRoot .sales-pipeline-table>tbody>tr:hover>td,
+#salesDeskRoot .sales-customers-table>tbody>tr:hover>td,
+#salesDeskRoot .costing-all-table>tbody>tr:hover>td,
+#salesDeskRoot .costing-table>tbody>tr:hover>td,
+#salesDeskRoot .costing-price-table>tbody>tr:hover>td,
+.pm-all-projects-table>.pm-table>tbody>tr:hover>td{
+  background-color:#E0F1F5;
+}

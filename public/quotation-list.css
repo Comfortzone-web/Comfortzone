@@ -1,0 +1,85 @@
+/* Quotation register presentation only. Editors and other Sales Desk pages keep their styles. */
+@font-face{font-family:"Quotation Inter";src:url('/assets/fonts/inter-latin-variable.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
+.sales-screen-quotation .quotation-page{--quote-border:#d6e2f2;gap:16px;min-width:0;font-family:"Quotation Inter",Inter,Arial,sans-serif}
+.quotation-page .quotation-kpi-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.quotation-page .quotation-kpi{min-width:0;min-height:84px;padding:12px 14px;grid-template-columns:38px minmax(0,1fr);column-gap:12px;row-gap:3px;border-radius:10px;box-shadow:0 1px 3px #142e4b04}
+.quotation-page .quotation-kpi-icon{width:38px;height:38px;border-radius:10px;align-self:center}
+.quotation-page .quotation-kpi-icon::before{width:24px;height:24px;border:0;border-radius:0;background:currentColor;mask:var(--quotation-icon) center/contain no-repeat;-webkit-mask:var(--quotation-icon) center/contain no-repeat}
+.quotation-kpi-icon[data-icon=coins]{--quotation-icon:url('/assets/quotation-icons/coins.svg')}
+.quotation-kpi-icon[data-icon=file-pen-line]{--quotation-icon:url('/assets/quotation-icons/file-pen-line.svg')}
+.quotation-kpi-icon[data-icon=trending-up]{--quotation-icon:url('/assets/quotation-icons/trending-up.svg')}
+.quotation-kpi-icon[data-icon=send]{--quotation-icon:url('/assets/quotation-icons/send.svg')}
+.quotation-page .quotation-kpi>span{font-size:12px;line-height:1.25;font-weight:600}
+.quotation-page .quotation-kpi>strong{font-size:clamp(20px,1.65vw,25px);font-weight:750;line-height:1.12;overflow-wrap:anywhere}
+.quotation-page .quotation-kpi>small{font-size:11px;line-height:1.3}
+.quotation-page .quotation-table-card{min-width:0;border-radius:10px;box-shadow:0 1px 3px #142e4b04}
+.quotation-page .quotation-tabs{gap:10px;padding:5px 8px 0}
+.quotation-page .quotation-tabs .sales-chip{min-height:37px;padding:8px 12px;font:600 12px/1.4 "Quotation Inter",Inter,Arial,sans-serif}
+.quotation-page .quotation-table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;font-family:inherit}
+.quotation-page .quotation-table th{height:38px;padding:6px 10px;background:#eaf1f9;color:#173454;border:1px solid var(--quote-border);font-size:11px;font-weight:600;line-height:1.35;letter-spacing:0;white-space:normal}
+.quotation-page .quotation-table td{height:44px;padding:4px 10px;background:#fff;border:1px solid var(--quote-border);color:#122b49;font-size:12px;font-weight:400;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.quotation-page .quotation-table th:first-child,.quotation-page .quotation-table td:first-child{border-left:0}
+.quotation-page .quotation-table th:last-child,.quotation-page .quotation-table td:last-child{border-right:0}
+.quotation-page .quotation-table tbody tr:nth-child(even)>td{background:#eef5ff}
+.quotation-page .quotation-table tbody tr:hover>td{background:#E0F1F5}
+.quotation-page .quotation-table td:first-child strong{display:block;font-size:12px;font-weight:700;line-height:1.3}
+.quotation-page .quotation-table td:first-child>span{display:block;margin-top:1px;color:#61728a;font-size:11px;line-height:1.3}
+.quotation-page .quotation-table td:first-child>br,.quotation-page .quotation-table td:nth-child(3)>br{display:none}
+.quotation-page .quotation-table td:nth-child(3)>span{display:block;margin-top:1px;color:#61728a;font-size:11px;line-height:1.3}
+.quotation-page .quotation-table th:nth-child(1){width:14%}
+.quotation-page .quotation-table th:nth-child(2){width:28%}
+.quotation-page .quotation-table th:nth-child(3){width:23%}
+.quotation-page .quotation-table th:nth-child(4){width:14%}
+.quotation-page .quotation-table th:nth-child(5){width:7%}
+.quotation-page .quotation-table th:nth-child(6){width:9%}
+.quotation-page .quotation-table th:nth-child(7){width:5%}
+.quotation-page .quotation-table th:nth-child(4),.quotation-page .quotation-table td:nth-child(4){text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums}
+.quotation-page .quotation-table th:nth-child(6),.quotation-page .quotation-table td:nth-child(6){text-align:center}
+.quotation-page .quotation-table th:nth-child(5),.quotation-page .quotation-table td:nth-child(5),.quotation-page .quotation-table th:last-child,.quotation-page .quotation-table td:last-child{text-align:center}
+.quotation-page .quotation-table th:last-child,.quotation-page .quotation-table td:last-child{padding-left:4px;padding-right:4px}
+.quotation-page .quotation-table .sales-badge{justify-content:center;max-width:100%;padding:3px 7px;font-size:10px;font-weight:600;line-height:1.2;white-space:normal;overflow-wrap:normal}
+.quotation-page .quotation-table .inventory-menu-button{display:inline-flex;align-items:center;justify-content:center;width:30px;min-width:30px;height:28px;min-height:28px;padding:0;border:1px solid #b5c7df;border-radius:5px;background:#fff;color:#244766;font:600 15px/1 "Quotation Inter",Inter,Arial,sans-serif}
+.quotation-page .quotation-table .inventory-menu-button:hover{border-color:#638ebf;background:#f5f9ff}
+.quotation-page .quotation-table .row-menu{vertical-align:middle;text-align:left}
+.quotation-page .quotation-table .row-menu-list button{font-size:12px}
+.quotation-page .quotation-table-footer{margin:0;padding:8px 12px;border:0;border-radius:0 0 10px 10px;font-size:11px;gap:10px}
+.quotation-page .quotation-pagination{gap:5px}
+.quotation-page .quotation-pagination button{width:27px;height:27px;border-radius:5px;font-size:11px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell{height:auto;min-height:78px;padding:12px 20px;gap:14px;flex-wrap:wrap;font-family:"Quotation Inter",Inter,Arial,sans-serif}
+.app-shell:has(.quotation-page) .topbar.quotation-shell h1{gap:10px;font-family:inherit;font-size:24px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell h1 strong{font-size:24px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell h1 span,.app-shell:has(.quotation-page) .topbar.quotation-shell h1 b{font-size:16px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell p{margin-top:5px;font-size:12px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell #viewActions{gap:9px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell #viewActions .quotation-search{width:260px;min-width:180px;height:38px;border-radius:6px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell #viewActions .quotation-search input{font-size:12px}
+.app-shell:has(.quotation-page) .topbar.quotation-shell #viewActions .sales-primary,.app-shell:has(.quotation-page) .topbar.quotation-shell #viewActions .sales-secondary{min-height:38px;padding:0 13px;border-radius:6px;font-size:12px}
+@media(max-width:1150px){.quotation-page .quotation-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+@media(max-width:900px){
+ .quotation-page .quotation-table{table-layout:auto}
+ .quotation-page .quotation-table tbody tr{overflow:visible}
+ .quotation-page .quotation-table td{height:auto;padding:8px 10px;border:0;border-bottom:1px solid var(--quote-border)}
+ .quotation-page .quotation-table td:first-child{border-radius:7px 7px 0 0}
+ .quotation-page .quotation-table td:last-child{border-bottom:0;border-radius:0 0 7px 7px}
+ .quotation-page .quotation-table td:nth-child(4){white-space:normal}
+ .quotation-page .quotation-table .inventory-menu-button{min-width:36px;min-height:34px}
+ .app-shell:has(.quotation-page) .topbar.quotation-shell #viewActions .quotation-search{flex:1;max-width:none;width:auto}
+}
+@media(max-width:500px){.quotation-page .quotation-kpi{padding:10px;column-gap:8px;grid-template-columns:32px minmax(0,1fr)}.quotation-page .quotation-kpi-icon{width:32px;height:32px}.quotation-page .quotation-kpi-icon::before{width:22px;height:22px}.quotation-page .quotation-kpi>strong{font-size:20px}.quotation-page .quotation-kpi>span{font-size:11px}.quotation-page .quotation-kpi>small{font-size:10px}}
+
+/* Revision groups keep historical versions independent and visually subordinate. */
+.quotation-page .quotation-table tbody tr.quotation-parent-row>td{background:#fff}
+.quotation-page .quotation-table tbody tr.quotation-parent-row.is-alternate>td{background:#eef5ff}
+.quotation-page .quotation-table tbody tr.quotation-history-row>td{background:#fff7e6}
+.quotation-page .quotation-table tbody tr.quotation-history-row>td:first-child{padding-left:29px}
+.quotation-page .quotation-table tbody tr.quotation-parent-row:hover>td,.quotation-page .quotation-table tbody tr.quotation-history-row:hover>td{background:#E0F1F5}
+.quotation-page .quotation-number-line{display:flex;align-items:center;gap:5px;min-width:0}
+.quotation-page .quotation-number-line>strong{min-width:0;overflow-wrap:anywhere}
+.quotation-page .quotation-version-meta{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;margin-top:2px;font-size:10px;line-height:1.3}
+.quotation-page .quotation-version-meta>span:first-child{font-size:11px;color:#61728a}
+.quotation-page .quotation-version-meta>.quotation-revision-count,.quotation-page .quotation-version-meta>.quotation-version-label{font-size:9px;font-weight:500;color:#6b7787}
+.quotation-page .quotation-history-row .quotation-version-meta>.quotation-version-label{color:#8a724a}
+.quotation-page .quotation-table .quotation-expandable-row{cursor:pointer}
+.quotation-page .quotation-table .quotation-expandable-row:focus-visible{outline:2px solid #2776d7;outline-offset:-2px}
+.quotation-page .quotation-table td:nth-child(2),.quotation-page .quotation-table td:nth-child(3){white-space:normal;overflow-wrap:anywhere;word-break:normal}
+.quotation-page .quotation-table td:nth-child(2)>*,.quotation-page .quotation-table td:nth-child(3)>*{max-width:100%;white-space:normal;overflow-wrap:anywhere}

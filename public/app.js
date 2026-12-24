@@ -44,6 +44,7 @@ let purchaseDraft = null;
 let purchaseProjectNames = null;
 let purchaseRevisionPoNoLock = "";
 let purchaseSearchQuery = "";
+const purchaseExpandedGroups = new Map();
 let purchaseSupplierSearchQuery = "";
 let purchaseUploadLoading = false;
 let purchaseSaveMode = "";
@@ -74,6 +75,7 @@ let salesLeadFilter = "";
 let salesLeadTab = "all";
 let salesLeadViewMode = "table";
 let salesQuotationTab = "all";
+const salesQuotationExpandedGroups = new Map();
 let salesLeadDetailId = "";
 let salesLeadDraggedId = "";
 let salesLeadFiltersOpen = false;
@@ -555,6 +557,7 @@ function bindShell() {
   $("#inventoryRoot").addEventListener("input", handleInventoryInput);
   $("#inventoryRoot").addEventListener("change", handleInventoryInput);
   $("#purchaseOrdersRoot").addEventListener("click", handlePurchaseClick);
+  $("#purchaseOrdersRoot").addEventListener("keydown", handlePurchaseRevisionKeydown);
   $("#purchaseOrdersRoot").addEventListener("input", handlePurchaseInput);
   $("#areaCalculationRoot").addEventListener("click", handleAreaCalculationClick);
   $("#areaCalculationRoot").addEventListener("input", handleAreaCalculationInput);
@@ -565,6 +568,7 @@ function bindShell() {
   $("#areaCalculationRoot").addEventListener("dragend", clearAreaCalculationDragState);
   $("#areaDrawingInput").addEventListener("change", uploadAreaDrawing);
   $("#salesDeskRoot").addEventListener("click", handleSalesClick);
+  $("#salesDeskRoot").addEventListener("keydown", handleSalesQuotationRowKeydown);
   $("#salesDeskRoot").addEventListener("input", handleSalesInput);
   $("#salesDeskRoot").addEventListener("change", handleSalesChange);
   $("#salesDeskRoot").addEventListener("focusin", event => {
@@ -714,6 +718,8 @@ function warmNavigationData() {
 }
 
 async function logout() {
+  salesQuotationExpandedGroups.clear();
+  purchaseExpandedGroups.clear();
   window.estimationModule?.reset?.();
   await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
   ++workflowCacheEpoch;
@@ -4884,30 +4890,15 @@ function sortQuotationsByRevision(rows, allQuotes = []) {
 
 function salesQuotationListHtml() {
   const quotations = salesData().quotations || [];
-  const query = salesSearchQuery.trim().toLowerCase();
-  const searchedRows = query ? quotations.filter(quote => {
-    const descriptions = Array.isArray(quote.items) ? quote.items.map(item => item?.description || "") : [];
-    return [
-      quote.no, quote.quotationNo, quote.customer, quote.project, quote.location, quote.status,
-      quote.salesperson, quote.salesPerson, quote.preparedBy, ...descriptions
-    ].join(" ").toLowerCase().includes(query);
-  }) : quotations;
-  const tabRows = searchedRows.filter(quote => {
-    if (salesQuotationTab === "all") return true;
-    return String(quote.status || "").toLowerCase() === salesQuotationTab;
-  });
-  const rows = sortQuotationsByRevision(tabRows, quotations);
-  const totalValue = quotations.reduce((sum, quote) => sum + Number(quote.amount || 0), 0);
-  const pendingSent = quotations.filter(quote => ["draft", "revised"].includes(String(quote.status || "").toLowerCase())).length;
-  const wonCount = quotations.filter(quote => ["approved", "won"].includes(String(quote.status || "").toLowerCase())).length;
-  const conversionRate = quotations.length ? (wonCount / quotations.length) * 100 : 0;
-  const sentCount = quotations.filter(quote => String(quote.status || "").toLowerCase() === "sent").length;
-  const showingText = rows.length ? `Showing 1 to ${rows.length} of ${rows.length} entries` : "Showing 0 entries";
+  const allGroups = quotationGroups.group(quotations);
+  const groups = quotationGroups.filter(allGroups, salesSearchQuery, salesQuotationTab);
+  const {totalValue,pendingDrafts:pendingSent,conversionRate,sent:sentCount} = quotationGroups.metrics(allGroups);
+  const showingText = groups.length ? `Showing ${groups.length} of ${allGroups.length} quotation groups` : "Showing 0 quotation groups";
   const quotationKpis = [
-    { label: "Total Value", value: salesCompactMoney(totalValue), caption: "Pipeline value", tone: "blue", icon: "▣" },
-    { label: "Pending Drafts", value: pendingSent.toLocaleString(), caption: "Quotes waiting", tone: "orange", icon: "✉" },
-    { label: "Conversion Rate", value: `${conversionRate.toFixed(1)}%`, caption: "Won deals", tone: "green", icon: "↗" },
-    { label: "Quotation Sent", value: sentCount.toLocaleString(), caption: "Live sent quotations", tone: "purple", icon: "✈" }
+    { label: "Total Value", value: salesCompactMoney(totalValue), caption: "Pipeline value", tone: "blue", icon: "coins" },
+    { label: "Pending Drafts", value: pendingSent.toLocaleString(), caption: "Quotes waiting", tone: "orange", icon: "file-pen-line" },
+    { label: "Conversion Rate", value: `${conversionRate.toFixed(1)}%`, caption: "Won deals", tone: "green", icon: "trending-up" },
+    { label: "Quotation Sent", value: sentCount.toLocaleString(), caption: "Live sent quotations", tone: "purple", icon: "send" }
   ];
   return `
     <div class="quotation-page">
@@ -4932,7 +4923,7 @@ function salesQuotationListHtml() {
       <div class="quotation-kpi-grid">
         ${quotationKpis.map(kpi => `
           <article class="quotation-kpi quotation-kpi-${kpi.tone}">
-            <div class="quotation-kpi-icon">${kpi.icon}</div>
+            <div class="quotation-kpi-icon" data-icon="${kpi.icon}" aria-hidden="true"></div>
             <span>${escapeHtml(kpi.label)}</span>
             <strong>${escapeHtml(kpi.value)}</strong>
             <small>${escapeHtml(kpi.caption)}</small>
@@ -4947,24 +4938,10 @@ function salesQuotationListHtml() {
         </div>
         <table class="sales-table quotation-table sales-quotation-table">
         <thead><tr><th>Quotation No</th><th>Customer</th><th>Project</th><th>Amount</th><th>Status</th><th>Sales Person</th><th>Actions</th></tr></thead>
-        <tbody>${rows.map(quote => `
-          <tr>
-            <td><strong>${escapeHtml(quote.no)}</strong><br><span>${escapeHtml(quote.date || "")}</span></td>
-            <td>${escapeHtml(quote.customer)}</td>
-            <td>${escapeHtml(quote.project)}<br><span>${escapeHtml(quote.location)}</span></td>
-            <td>${salesMoney(quote.amount)}</td>
-            <td>${salesBadge(quote.status)}</td>
-            <td>${escapeHtml(quote.salesperson || quote.salesPerson || quote.preparedBy || "")}</td>
-            <td>${rowMenu([
-              { label: "View", action: "view-quote", id: quote.id },
-              { label: "Edit", action: "edit-quote", id: quote.id },
-              { label: "PDF", action: "pdf-quote", id: quote.id },
-              { label: "Revision", action: "revision-quote", id: quote.id },
-              { label: "Create Project", action: "create-project-from-quote", id: quote.id },
-              { label: "Create Order Book", action: "create-order-book-from-quote", id: quote.id },
-              { label: "Delete", action: "delete-quote", id: quote.id, danger: true }
-            ])}</td>
-          </tr>`).join("")}</tbody>
+        <tbody>${groups.map((group,index)=>{
+          const expanded=salesQuotationExpandedGroups.get(group.key)??(salesQuotationExpandedGroups.size===0&&group.key===groups.find(entry=>entry.historyMatch)?.key);
+          return salesQuotationGroupRow(group.latest,group,index,false,expanded)+(expanded?group.visibleHistory.map(quote=>salesQuotationGroupRow(quote,group,index,true,expanded)).join(''):'');
+        }).join('')}</tbody>
       </table>
         <div class="quotation-table-footer">
           <span>${showingText}</span>
@@ -4973,6 +4950,35 @@ function salesQuotationListHtml() {
       </section>
     </div>
   `;
+}
+
+function salesQuotationGroupRow(quote,group,index,historical,expanded){
+  const hasHistory=group.history.length>0;
+  const expandable=!historical&&hasHistory;
+  const label=historical?(quotationGroups.revision(quote)?'Previous Revision':'Original'):'';
+  return `<tr class="${historical?'quotation-history-row':'quotation-parent-row'} ${expandable?'quotation-expandable-row':''} ${index%2?'is-alternate':''}" data-quotation-version="${escapeHtml(quote.id)}" ${expandable?`data-quotation-group="${escapeHtml(group.key)}" data-expanded="${expanded}" tabindex="0" aria-expanded="${expanded}" aria-label="${expanded?'Collapse':'Expand'} revisions for ${escapeHtml(quote.no||quote.quotationNo)}"`:''}>
+    <td><div class="quotation-number-line"><strong>${escapeHtml(quote.no||quote.quotationNo)}</strong></div><div class="quotation-version-meta"><span>${escapeHtml(quote.date||'')}</span>${label?`<span class="quotation-version-label">${label}</span>`:''}${expandable?`<span class="quotation-revision-count">${group.history.length} ${group.history.length===1?'Revision':'Revisions'}</span>`:''}${!historical&&group.historyMatch?'<span class="quotation-version-label">History match</span>':''}</div></td>
+    <td>${escapeHtml(quote.customer)}</td><td>${escapeHtml(quote.project)}<br><span>${escapeHtml(quote.location)}</span></td><td>${salesMoney(quote.amount)}</td><td>${salesBadge(quote.status)}</td><td>${escapeHtml(quote.salesperson||quote.salesPerson||quote.preparedBy||'')}</td>
+    <td>${rowMenu([{label:'View',action:'view-quote',id:quote.id},{label:'Edit',action:'edit-quote',id:quote.id},{label:'PDF',action:'pdf-quote',id:quote.id},{label:'Revision',action:'revision-quote',id:quote.id},{label:'Create Project',action:'create-project-from-quote',id:quote.id},{label:'Create Order Book',action:'create-order-book-from-quote',id:quote.id},{label:'Delete',action:'delete-quote',id:quote.id,danger:true}])}</td>
+  </tr>`;
+}
+
+function toggleSalesQuotationGroup(row) {
+  const key=row.dataset.quotationGroup;
+  const expanded=row.dataset.expanded!=='true';
+  salesQuotationExpandedGroups.clear();
+  for(const group of quotationGroups.group(salesData().quotations||[])) salesQuotationExpandedGroups.set(group.key,false);
+  salesQuotationExpandedGroups.set(key,expanded);
+  renderSalesDesk();
+}
+
+function handleSalesQuotationRowKeydown(event) {
+  if(event.target.matches('[data-quotation-group]')&&['Enter',' '].includes(event.key)) {
+    event.preventDefault();
+    const key=event.target.dataset.quotationGroup;
+    toggleSalesQuotationGroup(event.target);
+    Array.from(document.querySelectorAll('[data-quotation-group]')).find(row=>row.dataset.quotationGroup===key)?.focus();
+  }
 }
 
 function salesQuotationTabButton(value, label) {
@@ -5054,8 +5060,10 @@ function salesQuoteEnquiryNumbers(customer, quoteId = "", quoteNo = "") {
   return uniqueValues((salesData().leads || [])
     .filter(lead => {
       if (norm(lead.customer) !== customerKey) return false;
-      if (lead.quoteNo && norm(lead.quoteNo) !== norm(currentNo)) return false;
-      return !quotations.some(quote => quote.id !== quoteId && norm(quote.warranty || quote.enquiryNo) === norm(lead.enquiryNo));
+      const family=quotationGroups.key({no:currentNo});
+      if (lead.quoteNo && quotationGroups.key({no:lead.quoteNo}) !== family) return false;
+      return !quotations.some(quote => quote.id !== quoteId && norm(quote.warranty || quote.enquiryNo) === norm(lead.enquiryNo)
+        && quotationGroups.key(quote) !== family);
     })
     .map(lead => lead.enquiryNo)
     .filter(Boolean));
@@ -6709,6 +6717,11 @@ function handleSalesLeadBoardDragEnd() {
 }
 
 async function handleSalesClick(event) {
+  const quotationRow=event.target.closest('[data-quotation-group]');
+  if(quotationRow&&$("#salesDeskRoot").contains(quotationRow)&&!event.target.closest('button,a,input,select,textarea,[role="menu"],.row-menu')) {
+    toggleSalesQuotationGroup(quotationRow);
+    return;
+  }
   const target = event.target.closest("button");
   const inSalesRoot = !!(target && $("#salesDeskRoot").contains(target));
   const inSalesTopbar = !!(target && $("#viewActions")?.contains(target));
@@ -7265,10 +7278,12 @@ function salesLeadAvailableQuotations(customer, enquiryId = "", enquiryNo = "") 
   const customerKey = norm(customer);
   if (!customerKey) return [];
   const leads = salesData().leads || [];
-  return (salesData().quotations || []).filter(quote => {
+  const quotations=salesData().quotations || [];
+  return quotationGroups.group(quotations).map(group=>group.latest).filter(quote => {
     const quoteNo = quote.no || quote.quotationNo || "";
     if (!quoteNo || norm(quote.customer) !== customerKey) return false;
-    const claimedByAnother = leads.some(lead => lead.id !== enquiryId && norm(lead.quoteNo) === norm(quoteNo));
+    const claimedByAnother = leads.some(lead => lead.id !== enquiryId && lead.quoteNo
+      && quotationGroups.key({no:lead.quoteNo}) === quotationGroups.key(quote));
     const linkedEnquiry = leads.find(lead => norm(lead.enquiryNo) === norm(quote.warranty));
     return !claimedByAnother && (!linkedEnquiry || linkedEnquiry.id === enquiryId || norm(linkedEnquiry.enquiryNo) === norm(enquiryNo));
   });
@@ -7606,6 +7621,8 @@ async function saveSalesQuotation(status = "Draft", triggerButton = null) {
 }
 
 async function markLeadQuoteSentFromQuotation(quote) {
+  const latest=quotationGroups.group(salesData().quotations||[]).find(group=>group.key===quotationGroups.key(quote))?.latest;
+  if(!latest || latest.id!==quote.id) return;
   const sourceLeadId = quote.sourceLeadId || "";
   if (!sourceLeadId) return;
   const lead = (salesData().leads || []).find(item => item.id === sourceLeadId);
@@ -8618,8 +8635,13 @@ function salesQuotationOrderTotals(quote = {}) {
 }
 
 async function createOrderBookFromQuotation(quoteId) {
-  const quote = findSalesQuotation(quoteId);
-  if (!quote) return toast("Quotation not found");
+  try { await loadSalesCrm({ force:true }); }
+  catch { return toast("Could not verify the approved quotation. Please try again."); }
+  const selectedQuote = findSalesQuotation(quoteId);
+  if (!selectedQuote) return toast("Quotation not found");
+  const group=quotationGroups.group(salesData().quotations||[]).find(entry=>entry.versions.includes(selectedQuote));
+  const quote=group?.approved;
+  if (!quote) return toast("Approve a quotation version before creating an Order Book.");
   const customerName = String(quote.customer || quote.customerName || "").trim();
   const savedCustomer = findSalesCustomerByName(customerName);
   const totals = salesQuotationOrderTotals(quote);
@@ -9445,9 +9467,9 @@ function purchaseOrderFormPageHtml() {
 }
 
 function purchaseOrderListHtml() {
-  const orders = purchaseFilteredOrders();
+  const groups = purchaseOrderRevisionGroups();
   return purchaseOrderShell(`
-    <section class="inventory-card">
+    <section class="inventory-card po-register-card">
       <div class="po-list-header">
         <div>
           <h3>Purchase Orders</h3>
@@ -9467,11 +9489,47 @@ function purchaseOrderListHtml() {
         </colgroup>
         <thead><tr><th>PO No. / Date</th><th>Supplier</th><th>Project Name</th><th>Purchase Rep</th><th>Grand Total</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>
-          ${orders.map(order => `<tr><td><strong>${escapeHtml(order.poNo || "Draft")}</strong><br><span class="inventory-muted">${formatInventoryDate(order.poDate)}</span></td><td>${escapeHtml(order.supplierName || "-")}</td><td>${escapeHtml(order.projectName || "-")}</td><td>${escapeHtml(order.purchaseRepresentative || "-")}</td><td>${money(order.grandTotal)}</td><td>${statusPill(order.status)}</td><td>${purchaseOrderActionMenu(order)}</td></tr>`).join("") || `<tr><td colspan="7">No purchase orders saved.</td></tr>`}
+          ${groups.map((group,index)=>{
+            const expanded=purchaseExpandedGroups.get(group.key)??(purchaseExpandedGroups.size===0&&group.key===groups.find(entry=>entry.historyMatch)?.key);
+            return purchaseOrderRevisionRow(group.latest,group,index,false,expanded)+(expanded?group.history.map(order=>purchaseOrderRevisionRow(order,group,index,true,expanded)).join(''):'');
+          }).join('') || `<tr><td colspan="7">No purchase orders saved.</td></tr>`}
         </tbody>
       </table>
     </section>
   `);
+}
+
+function purchaseOrderRevisionGroups() {
+  const orders=(purchaseState?.orders||[]).map(order=>({...order,no:order.poNo,baseQuotationNo:order.basePoNo,
+    customer:order.supplierName,project:order.projectName,salesperson:order.purchaseRepresentative,
+    items:(order.items||[]).map(item=>({...item,description:[item.description,item.modelNo].filter(Boolean).join(' ')}))}));
+  return quotationGroups.filter(quotationGroups.group(orders),purchaseSearchQuery,'all');
+}
+
+function purchaseOrderRevisionRow(order,group,index,historical,expanded) {
+  const expandable=!historical&&group.history.length>0;
+  const label=historical?(purchasePoRevisionNo(order)?'Previous Revision':'Original'):'';
+  return `<tr class="${historical?'po-history-row':'po-parent-row'} ${index%2?'is-alternate':''} ${expandable?'po-expandable-row':''}" data-po-version="${escapeHtml(order.id)}" ${expandable?`data-po-group="${escapeHtml(group.key)}" data-expanded="${expanded}" tabindex="0" aria-expanded="${expanded}" aria-label="${expanded?'Collapse':'Expand'} revisions for ${escapeHtml(order.poNo)}"`:''}>
+    <td><strong>${escapeHtml(order.poNo||'Draft')}</strong><div class="po-version-meta"><span>${formatInventoryDate(order.poDate)}</span>${expandable?`<span>${group.history.length} ${group.history.length===1?'Revision':'Revisions'}</span>`:''}${label?`<span>${label}</span>`:''}${!historical&&group.historyMatch?'<span>History match</span>':''}</div></td>
+    <td>${escapeHtml(order.supplierName||'-')}</td><td>${escapeHtml(order.projectName||'-')}</td><td>${escapeHtml(order.purchaseRepresentative||'-')}</td><td>${money(order.grandTotal)}</td><td>${statusPill(order.status)}</td><td>${purchaseOrderActionMenu(order)}</td>
+  </tr>`;
+}
+
+function togglePurchaseRevisionGroup(row) {
+  const expanded=row.dataset.expanded!=='true';
+  purchaseExpandedGroups.clear();
+  for(const group of purchaseOrderRevisionGroups()) purchaseExpandedGroups.set(group.key,false);
+  purchaseExpandedGroups.set(row.dataset.poGroup,expanded);
+  renderPurchaseOrders();
+}
+
+function handlePurchaseRevisionKeydown(event) {
+  if(event.target.matches('[data-po-group]')&&['Enter',' '].includes(event.key)) {
+    event.preventDefault();
+    const key=event.target.dataset.poGroup;
+    togglePurchaseRevisionGroup(event.target);
+    Array.from(document.querySelectorAll('[data-po-group]')).find(row=>row.dataset.poGroup===key)?.focus();
+  }
 }
 
 function purchaseSupplierListHtml() {
@@ -12783,6 +12841,11 @@ function exportAreaCalculationExcel() {
 }
 
 function handlePurchaseClick(event) {
+  const revisionRow=event.target.closest('[data-po-group]');
+  if(revisionRow&&$("#purchaseOrdersRoot").contains(revisionRow)&&!event.target.closest('button,a,input,select,textarea,.row-menu')) {
+    togglePurchaseRevisionGroup(revisionRow);
+    return;
+  }
   if (event.target.matches(".po-lpo-backdrop")) return closePurchaseOrderViewModal();
   const target = event.target.closest("button");
   if (!target || !$("#purchaseOrdersRoot").contains(target)) return;

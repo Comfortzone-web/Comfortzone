@@ -1,0 +1,38 @@
+/* Scope the compact register to Purchase Orders; forms, suppliers and PDFs stay unchanged. */
+#purchaseOrdersRoot .po-register-card{padding:0;border:1px solid #d6e2f2;border-radius:10px;box-shadow:0 1px 3px #142e4b04;min-width:0;font-family:"Quotation Inter",Inter,Arial,sans-serif}
+.po-register-card .po-list-header{padding:14px 16px;margin:0;gap:16px;align-items:center}
+.po-register-card .po-list-header h3{font-size:20px;margin:0 0 4px}
+.po-register-card .po-list-header p{font-size:12px;margin:0}
+.po-register-card #poSearchInput{height:38px;min-width:0;width:320px;max-width:100%;font-size:12px}
+.po-register-card .po-list-table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse}
+.po-register-card .po-list-table .po-list-col-no{width:14%}
+.po-register-card .po-list-table .po-list-col-supplier{width:28%}
+.po-register-card .po-list-table .po-list-col-project{width:23%}
+.po-register-card .po-list-table .po-list-col-rep{width:12%}
+.po-register-card .po-list-table .po-list-col-total{width:11%}
+.po-register-card .po-list-table .po-list-col-status{width:7%}
+.po-register-card .po-list-table .po-list-col-action{width:5%}
+.po-register-card .po-list-table th{height:38px;padding:6px 10px;background:#eaf1f9;color:#173454;font-size:11px;font-weight:600;line-height:1.35;white-space:normal;border:1px solid #d6e2f2}
+.po-register-card .po-list-table td{height:44px;padding:4px 10px;color:#122b49;font-size:12px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;border:1px solid #d6e2f2}
+.po-register-card .po-list-table th:first-child,.po-register-card .po-list-table td:first-child{border-left:0}
+.po-register-card .po-list-table th:last-child,.po-register-card .po-list-table td:last-child{border-right:0}
+.po-register-card .po-list-table tr:last-child td{border-bottom:0}
+.po-register-card .po-list-table tr.po-parent-row>td{background:#fff}
+.po-register-card .po-list-table tr.po-parent-row.is-alternate>td{background:#eef5ff}
+.po-register-card .po-list-table tr.po-history-row>td{background:#fff7e6}
+.po-register-card .po-list-table tr.po-history-row>td:first-child{padding-left:24px}
+.po-register-card .po-list-table tbody tr:hover>td{background:#E0F1F5}
+.po-register-card .po-list-table th,.po-register-card .po-list-table td{text-align:center}
+.po-register-card .po-list-table th:nth-child(-n+3),.po-register-card .po-list-table td:nth-child(-n+3){text-align:left}
+.po-register-card .po-list-table td:first-child strong{font-size:12px;font-weight:700;white-space:normal;overflow-wrap:anywhere}
+.po-register-card .po-version-meta{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;color:#61728a;font-size:9px;margin-top:2px}
+.po-register-card .po-version-meta>span:first-child{font-size:11px}
+.po-register-card .po-list-table td:nth-child(5){font-variant-numeric:tabular-nums;white-space:nowrap}
+.po-register-card .po-list-table .pill{padding:3px 7px;font-size:10px;line-height:1.2;max-width:100%}
+.po-register-card .po-list-table .inventory-menu-button{display:inline-flex;align-items:center;justify-content:center;width:30px;min-width:30px;height:28px;min-height:28px;padding:0;border:1px solid #b5c7df;border-radius:5px;background:#fff;color:#244766;font-size:15px}
+.po-register-card .po-list-table .row-menu{text-align:left}
+.po-register-card .po-list-table .row-menu-list button{font-size:12px}
+.po-register-card .po-list-table td:last-child{padding-left:4px;padding-right:4px}
+.po-register-card .po-expandable-row{cursor:pointer}
+.po-register-card .po-expandable-row:focus-visible{outline:2px solid #2776d7;outline-offset:-2px}
+@media(max-width:900px){.po-register-card .po-list-table{table-layout:auto}.po-register-card .po-list-table td{height:auto;white-space:normal}.po-register-card .po-list-header{flex-wrap:wrap}.po-register-card #poSearchInput{flex:1;min-width:180px}.po-register-card .po-list-table td:nth-child(5){white-space:normal}}

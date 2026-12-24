@@ -23,6 +23,7 @@ test("enquiry Quote No. options include only unassigned quotes for the same cust
     ]
   };
   const context = {
+    quotationGroups: require("../public/quotation-groups"),
     salesData: () => store,
     norm: value => String(value || "").toUpperCase().replace(/[\s_\-]/g, ""),
     document: { querySelector: () => null },
@@ -35,4 +36,7 @@ test("enquiry Quote No. options include only unassigned quotes for the same cust
   assert.deepEqual(numbers("acme", "lead-b", "EN-B"), ["Q-FREE", "Q-OWN"]);
   assert.deepEqual(numbers("Other"), ["Q-OTHER"]);
   assert.deepEqual(numbers(""), []);
+  store.quotations.push({no:"Q-OWN-R2",customer:"Acme",warranty:"EN-B"},{no:"Q-OWN-R1",customer:"Acme",warranty:"EN-B"});
+  assert.deepEqual(numbers("Acme"), ["Q-FREE"]);
+  assert.deepEqual(numbers("Acme","lead-b","EN-B"), ["Q-FREE","Q-OWN-R2"]);
 });

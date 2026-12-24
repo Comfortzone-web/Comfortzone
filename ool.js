@@ -66,6 +66,17 @@ function parseImport(rows,{warnings=[],filename=''}={}) {
 }
 // Preserve revision suffixes/digits while tolerating PO formatting differences.
 const poMatchKey=v=>norm(v).replace(/[#\s/\\_\-–—]/g,'');
+const poFamilyKey=order=>poMatchKey(String(typeof order==='string'?order:order?.basePoNo||order?.poNo||'').trim().replace(/-\s*R\s*\d+$/i,''));
+const poRevision=order=>{const match=String(order.poNo||'').trim().match(/-\s*R\s*(\d+)$/i);return match?Number(match[1]):Number(order.revisionNo)||0;};
+function latestCreatedPurchaseOrders(orders){
+  const groups=new Map();
+  for(const order of orders.filter(order=>order.status==='Created')){
+    const key=poFamilyKey(order)||'id:'+order.id,previous=groups.get(key);
+    if(!previous||poRevision(order)>poRevision(previous)||poRevision(order)===poRevision(previous)&&(Date.parse(order.createdAt||order.updatedAt)||0)>(Date.parse(previous.createdAt||previous.updatedAt)||0))groups.set(key,order);
+  }
+  return [...groups.values()];
+}
+
 const modelMatchKey=v=>norm(v).replace(/\s/g,'');
 function reconcileImportRows(s,rows,{preview=false,date='',hash='',filename=''}={}){
   date=date||new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Dubai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -77,7 +88,7 @@ function reconcileImportRows(s,rows,{preview=false,date='',hash='',filename=''}=
     try{
       if(!row.sourceKey||!row.sd||!/^5S/i.test(String(row.sor||''))||!row.poNo||!row.model)throw Error('PO, model, SD Document and valid SOR are required');
       const target=qty(row.confirmedQty),price=cents((row.priceCents/100).toFixed(2));
-      const sameModel=l=>[l.model,l.poModel,...(l.modelAliases||[])].some(value=>value&&modelMatchKey(value)===modelMatchKey(row.model)),samePo=l=>poMatchKey(l.poNo)===poMatchKey(row.poNo);
+      const sameModel=l=>[l.model,l.poModel,...(l.modelAliases||[])].some(value=>value&&modelMatchKey(value)===modelMatchKey(row.model)),samePo=l=>poMatchKey(l.poNo)===poMatchKey(row.poNo)||!!l.poId&&poFamilyKey(l.poNo)===poFamilyKey(row.poNo)&&poRevision(row)<=poRevision(l);
       let matches=draft.lines.filter(l=>l.sourceKey===row.sourceKey);
       if(!matches.length){
         const refs=draft.lines.filter(l=>samePo(l)&&sameModel(l)&&sdKey(l.sd)===sdKey(row.sd)&&norm(l.sor)===norm(row.sor));
@@ -91,7 +102,10 @@ function reconcileImportRows(s,rows,{preview=false,date='',hash='',filename=''}=
       let old=matches[0];
       if(row.snapshotOrderQty!==undefined){
         if(!old){const candidates=draft.lines.filter(l=>l.poId&&samePo(l)&&sameModel(l)&&!l.confirmedQty);if(candidates.length>1)throw Error('Multiple tracked PO lines match this supplier snapshot');old=candidates[0];}
-        const applied=applySupplierSnapshot(draft,row,old,balances);output.push(applied);if(preview)Object.assign(s,draft);continue;
+        const activePoNo=old?.poId?old.poNo:null;
+        const applied=applySupplierSnapshot(draft,row,old,balances);
+        if(activePoNo)old.poNo=activePoNo;
+        output.push(applied);if(preview)Object.assign(s,draft);continue;
       }
       if(old&&processed.has(old.id)&&processed.get(old.id)!==row.sourceKey)throw Error('Multiple supplier rows match the same OOL line; review the quantities before applying');
       const pending=draft.lines.filter(l=>l.poId&&samePo(l)&&sameModel(l)&&l.confirmedQty<l.orderQty);
@@ -203,6 +217,20 @@ function createOol(ctx) {
     if([...remaining].some(l=>l.confirmedQty>0))throw Error('Cannot remove PO models with order-confirmed OOL quantities.');
     s.lines=s.lines.filter(l=>!remaining.has(l));
   }
+  function adoptPoRevision(s,order,orders){
+    if(!poRevision(order))return;
+    const family=poFamilyKey(order),ids=new Set(orders.filter(po=>poFamilyKey(po)===family).map(po=>po.id));
+    ids.add(order.id);
+    const lines=s.lines.filter(line=>ids.has(line.poId)||poFamilyKey(line.poNo||'')===family);
+    const trackedIds=new Set(lines.map(line=>line.poId).filter(Boolean));
+    if(trackedIds.size>1)throw Error('Multiple PO versions already have OOL materials. Reconcile those versions before applying this revision.');
+    for(const line of lines){line.poId=order.id;line.poNo=order.poNo;}
+    for(const line of s.deletedLines||[])if(ids.has(line.poId)||poFamilyKey(line.poNo||'')===family){line.poId=order.id;line.poNo=order.poNo;}
+    const lineIds=new Set(lines.map(line=>line.id));
+    for(const request of s.requests)for(const row of request.lines||[])if(lineIds.has(row.lineId)){
+      row.poNo=order.poNo;if(row.poId)row.poId=order.id;
+    }
+  }
   async function initializeOnce(){return transaction({name:'OOL synchronization'},'Initialize OOL and sync tracked purchase orders',async s=>{
     const orders=(await ctx.readPO()).orders;
     if(s.imports.length||s.lines.length){
@@ -210,9 +238,9 @@ function createOol(ctx) {
       // Earlier reconciliations changed the confirmed balance without updating
       // imported order totals. Repair that display inconsistency, not the balance.
       for(const line of s.lines.filter(l=>!l.poId&&l.confirmedQty>l.orderQty)){line.originalOrderQty??=line.orderQty;line.orderQty=line.confirmedQty;}
-      for(const order of orders.filter(p=>s.lines.some(l=>l.poId===p.id))){
+      for(const order of latestCreatedPurchaseOrders(orders).filter(p=>s.lines.some(l=>l.poId===p.id||poRevision(p)>0&&poFamilyKey(l.poNo||'')===poFamilyKey(p)))){
         const draft=structuredClone(s);
-        try{syncPo(draft,order);balances(draft);Object.assign(s,draft);}catch(error){console.error(`OOL PO sync ${order.poNo}: ${error.message}`);}
+        try{adoptPoRevision(draft,order,orders);syncPo(draft,order);balances(draft);Object.assign(s,draft);}catch(error){console.error(`OOL PO sync ${order.poNo}: ${error.message}`);}
       }
       return;
     }
@@ -221,15 +249,20 @@ function createOol(ctx) {
   async function init(){for(let attempt=0;;attempt++){try{return await initializeOnce();}catch(error){if(error.code!=='OOL_CONFLICT'||attempt>=4)throw error;}}}
   async function po(order,previous,user){
     await ready;
-    if(order.status!=='Created'||(!isDaikinSupplier(order.supplierName)&&!(await read()).lines.some(l=>l.poId===order.id)))return;
+    if(order.status!=='Created')return;
+    const orders=[...(await ctx.readPO()).orders.filter(item=>item.id!==order.id),order];
+    const latest=latestCreatedPurchaseOrders(orders).find(item=>poFamilyKey(item)===poFamilyKey(order));
+    if(latest?.id!==order.id)return; // Historical edits never replace the active OOL order.
+    if(!isDaikinSupplier(order.supplierName)&&!(await read()).lines.some(line=>poFamilyKey(line.poNo||'')===poFamilyKey(order)))return;
     return transaction(user,previous?'Update Daikin PO materials':'New Daikin PO',s=>{
+      adoptPoRevision(s,order,orders);
       // Only an explicit Created PO save restores removed materials. Background
       // startup synchronization must continue respecting OOL deletions.
       if(isDaikinSupplier(order.supplierName)){
         for(const line of s.deletedLines||[])if(line.poId===order.id&&!line.restoredAt){line.restoredAt=new Date().toISOString();line.restoredBy=user?.id;}
       }
       syncPo(s,order);
-    });
+    },undefined,true);
   }
   function allocateReceipt(s,b,source,user){
     const view=balances(s);
@@ -321,13 +354,15 @@ function createOol(ctx) {
       }
       if(action==='extract'||action==='import-preview'){const parts=ctx.parseMultipart(await ctx.collect(req),req.headers['content-type']||'');const f=parts.find(p=>p.filename);if(!f)throw Error('Choose a file');const hash=createHash('sha256').update(f.body).digest('hex');
         let detected;
-        if(action==='import-preview'){const warnings=[],lines=parseImport(ctx.xlsxRows(f.body),{warnings,filename:f.filename});const orders=(await ctx.readPO()).orders;for(const line of lines)if(line.snapshotOrderQty!==undefined&&!line.project)line.project=orders.find(order=>poMatchKey(order.poNo)===poMatchKey(line.poNo))?.projectName||'';detected={lines:reconcileImportRows(structuredClone(await read()),lines,{preview:true}),warnings};}
+        if(action==='import-preview'){const warnings=[],lines=parseImport(ctx.xlsxRows(f.body),{warnings,filename:f.filename});const orders=(await ctx.readPO()).orders;for(const line of lines)if(line.snapshotOrderQty!==undefined&&!line.project)line.project=latestCreatedPurchaseOrders(orders).find(order=>poFamilyKey(order)===poFamilyKey(line.poNo))?.projectName||'';detected={lines:reconcileImportRows(structuredClone(await read()),lines,{preview:true}),warnings};}
         else detected=await ctx.extract(f);
         const attachment={storedName:hash+path.extname(f.filename).toLowerCase(),filename:f.filename,mimeType:f.mimeType||'application/octet-stream'};if(ctx.saveUpload)await ctx.saveUpload('ool',attachment.storedName,f.body,attachment.mimeType);
         return ctx.send(res,200,{...detected,hash,filename:f.filename,attachment});}
       const b=await ctx.readJson(req);
       if(action==='prepare-oc'){
-        const order=(await ctx.readPO()).orders.find(order=>order.id===b.poId);
+        const orders=(await ctx.readPO()).orders;
+        const selected=orders.find(order=>order.id===b.poId);
+        const order=selected&&selected.status==='Created'?latestCreatedPurchaseOrders(orders).find(order=>poFamilyKey(order)===poFamilyKey(selected)):selected;
         if(!order)return ctx.send(res,404,{error:'Purchase Order not found.'});
         if(order.status!=='Created'||!isDaikinSupplier(order.supplierName))return ctx.send(res,400,{error:'Create a Daikin Purchase Order before adding its order confirmation.'});
         if(norm(user.role)==='STAFF'&&!(user.purchaseSupplierAccess||[]).some(grant=>(grant.view||grant.edit)&&norm(grant.supplierName).replace(/[^A-Z0-9]/g,'')===norm(order.supplierName).replace(/[^A-Z0-9]/g,'')))return ctx.send(res,403,{error:'Access to this Purchase Order is not enabled for your login.'});
@@ -338,6 +373,7 @@ function createOol(ctx) {
             if(matches(state).length)return;
             if((state.deletedLines||[]).some(line=>line.poId===order.id&&!line.restoredAt))throw Error('This PO was removed from OOL. Save the Purchase Order again before adding its OC.');
             state.excludedPoIds=(state.excludedPoIds||[]).filter(id=>id!==order.id);
+            adoptPoRevision(state,order,orders);
             syncPo(state,order);
           },undefined,true);
         }
@@ -473,4 +509,4 @@ function createOol(ctx) {
   const ready=init();ready.catch(e=>console.error('OOL initialization:',e.message));
   return {route,po,read,transaction,ready,autoAllocateSupplierDn,autoAllocateDirectDelivery,removeSources};
 }
-module.exports={createOol,balances,parseImport,cents,qty,normalizeMissingItems,deliveryContacts,requestMatchReferences,orderMatchReferences,isDaikinSupplier,poMatchKey,reconcileImportRows};
+module.exports={createOol,balances,parseImport,cents,qty,normalizeMissingItems,deliveryContacts,requestMatchReferences,orderMatchReferences,isDaikinSupplier,poMatchKey,reconcileImportRows,poFamilyKey,latestCreatedPurchaseOrders};

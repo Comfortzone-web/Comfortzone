@@ -69,5 +69,19 @@ test('OOL integrates future POs and SD-based Supplier DN receipts without doubli
  await ok(`/api/inventory/supplier-dns/${ocDnId}/cancel`,{});synced=await ok('/api/ool');assert.equal(synced.lines.find(x=>x.id===ocLine.id).received,0);assert.equal(synced.lines.find(x=>x.id===ocLine.id).available,3);
  assert.equal(synced.receipts.some(r=>r.sourceId==='supplier:'+ocDnId),false);
 
+ // PO revision saves promote the active OOL order without changing its original document or deliveries.
+ const originalSnapshot=(await ok('/api/purchase-orders')).orders.find(po=>po.id===order.id);
+ const beforeRevision=await ok('/api/ool'),originalLine=beforeRevision.lines.find(line=>line.id===l.id);
+ const draftRevision=(await ok('/api/purchase-orders',{createOfficial:false,order:{...originalSnapshot,id:'',poNo:order.poNo+'-R1',items:originalSnapshot.items.map(item=>({...item,qty:item.qty+1}))}})).order;
+ assert.equal((await ok('/api/ool')).lines.find(line=>line.id===l.id).poId,order.id);
+ const officialRevision=(await ok('/api/purchase-orders',{createOfficial:true,order:draftRevision})).order;
+ const afterRevision=await ok('/api/ool'),revisedLine=afterRevision.lines.find(line=>line.id===l.id);
+ assert.equal(revisedLine.poId,officialRevision.id);assert.equal(revisedLine.poNo,officialRevision.poNo);assert.equal(revisedLine.confirmedQty,originalLine.confirmedQty);assert.equal(revisedLine.received,originalLine.received);
+ assert.deepEqual(afterRevision.receipts,beforeRevision.receipts);assert.equal(afterRevision.lines.filter(line=>line.model==='OOL-QA-M'&&line.confirmedQty>0).length,1);
+ assert.deepEqual((await ok('/api/purchase-orders')).orders.find(po=>po.id===order.id),originalSnapshot);
+ const badRevision=await req('/api/purchase-orders',{createOfficial:true,order:{...officialRevision,id:'',poNo:order.poNo+'-R2',items:officialRevision.items.map(item=>({...item,qty:0}))}});
+ assert.equal(badRevision.status,409);assert.equal((await ok('/api/ool')).revision,afterRevision.revision);
+ assert.equal((await ok('/api/purchase-orders')).orders.some(po=>po.poNo===order.poNo+'-R2'),false);
+
  }finally{if(server.exitCode===null&&server.signalCode===null){server.kill();await new Promise(r=>server.once('exit',r));}fs.rmSync(temp,{recursive:true,force:true});}
 });

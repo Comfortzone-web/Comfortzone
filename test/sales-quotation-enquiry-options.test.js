@@ -23,6 +23,7 @@ test("quotation enquiry suggestions follow the selected customer without changin
     { id: "quote-used", no: "Q-USED", warranty: "EN-104" }
   ];
   const context = {
+    quotationGroups: require("../public/quotation-groups"),
     salesData: () => ({ leads, quotations }),
     salesQuotationDraft: { id: "", quotationNo: "Q-NEW", customer: "Acme LLC" },
     norm: value => String(value || "").toUpperCase().replace(/[\s_\-]/g, ""),
@@ -48,6 +49,11 @@ test("quotation enquiry suggestions follow the selected customer without changin
   context.salesQuotationDraft.quotationNo = "Q-OLD";
   context.renderSalesQuoteEnquiryOptions();
   assert.match(list.innerHTML, /EN-103/);
+  context.salesQuotationDraft.id = "";
+  context.salesQuotationDraft.quotationNo = "Q-OLD-R2";
+  context.renderSalesQuoteEnquiryOptions();
+  assert.match(list.innerHTML, /EN-103/);
+  assert.doesNotMatch(list.innerHTML, /EN-104/);
   typed.value = "MANUAL-123";
   context.renderSalesQuoteEnquiryOptions();
   assert.equal(typed.value, "MANUAL-123");

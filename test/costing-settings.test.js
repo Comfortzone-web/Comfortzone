@@ -75,6 +75,27 @@ test("Costing settings control new sheets and lock every Price List mutation", {
     assert.equal(Object.hasOwn(sheet, "priceIncrease"), false);
     assert.equal(sheet.salesPerson, "Admin User");
 
+    // Costing revisions may share an enquiry without replacing the original sheet.
+    const originalResponse = await request(admin, "/api/costing/sheets", "POST", {
+      project: "Shared enquiry costing", customer: "Revision Customer", enquiryNo: "EN-COST-1",
+      rows: [{model:"TEST-AC",qty:1,sellingPrice:150}]
+    });
+    assert.equal(originalResponse.status, 200);
+    const original = (await originalResponse.json()).sheets.find(entry => entry.project === "Shared enquiry costing");
+    const previousVersions = [original];
+    for (const revision of [1, 2]) {
+      const response = await request(admin, "/api/costing/sheets", "POST", {
+        ...original, id: `costing-revision-${revision}`, project: `Shared enquiry costing -R${revision}`,
+        rows: [{model:"TEST-AC",qty:revision+1,sellingPrice:175}]
+      });
+      assert.equal(response.status, 200);
+      const state = await response.json();
+      const revised = state.sheets.find(entry => entry.id === `costing-revision-${revision}`);
+      assert.equal(revised.enquiryNo, original.enquiryNo);
+      for (const previous of previousVersions) assert.deepEqual(state.sheets.find(entry => entry.id === previous.id), previous);
+      previousVersions.push(revised);
+    }
+
     const staffCreated = await request(admin, "/api/settings/users", "POST", { name: "Sales Staff", email: "costing-staff@example.test", role: "Staff", password: "test-password" });
     assert.equal(staffCreated.status, 200);
     const staff = await login("costing-staff@example.test", "test-password");
