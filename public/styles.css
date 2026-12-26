@@ -5208,6 +5208,13 @@ td[contenteditable="true"]:focus {
   border-radius: 6px;
 }
 
+/* Keep quantity entry readable on smaller laptops and at higher display scaling. */
+.sales-quote-create-page .sales-quote-table { min-width: 630px; }
+.sales-quote-create-page .sales-quote-table .quote-col-description { width: auto; }
+.sales-quote-create-page .sales-quote-table .quote-col-qty { width: 88px; }
+.sales-quote-create-page .sales-quote-table th:nth-child(2),
+.sales-quote-create-page .sales-quote-table td:nth-child(2) { text-align: center; }
+
 .sales-quote-create-page .sales-quote-table th {
   padding: 9px 10px;
   color: #37527b;
@@ -5238,6 +5245,22 @@ td[contenteditable="true"]:focus {
   min-height: 31px;
   padding: 5px 6px;
   font-size: 12px;
+}
+
+.sales-quote-create-page .sales-quote-table input[data-field="qty"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 64px;
+  padding-inline: 4px;
+  text-align: center;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.sales-quote-create-page .sales-quote-table input[data-field="qty"]::-webkit-inner-spin-button,
+.sales-quote-create-page .sales-quote-table input[data-field="qty"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .sales-quote-create-page .sales-quote-table select {
