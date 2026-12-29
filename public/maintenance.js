@@ -4,6 +4,9 @@
     data: null, page: "dashboard", recordId: "", selectedContractId: "", contractTab: "Overview",
     selectedReportId: "", reportTab: "Report Details", selectedTechnicianId: "", reportMoreMenu: false,
     srUpload: null,
+    reportView: (() => { try { const view = localStorage.getItem("maintenance-service-report-view"); return ["standard", "three-panel", "grid"].includes(view) ? view : "grid"; } catch { return "grid"; } })(),
+    reportDocumentId: "", reportDocumentReportId: "", reportDocumentZoom: 100,
+    reportGridDetailOpen: false, reportGridMenuId: "", reportReturnView: "", reportGridReturnPage: 1,
     reportFilterDraft: { range: "all", from: "", to: "", customer: "", site: "", technician: "", status: "all" },
     reportFilters: { range: "all", from: "", to: "", customer: "", site: "", technician: "", status: "all" },
     reportSort: "newest", reportPageSize: 10, reportPreviewFileId: "", reportFiltersOpen: false,
@@ -24,7 +27,7 @@
     workOrderFilters: { range: "all", from: "", to: "", status: "all", contract: "", customer: "", site: "", technician: "" },
     workOrderFiltersOpen: false, workOrderView: (() => { try { return localStorage.getItem("maintenance-work-order-view") === "list" ? "list" : "kanban"; } catch { return "kanban"; } })()
   };
-  let lastRenderKey = "", lastRenderedDrawer = "", drawerReturnFocus = null;
+  let lastRenderKey = "", lastRenderedDrawer = "", drawerReturnFocus = null, lastRenderedReportId = "", lastRenderedDocumentId = "";
   let lastLoadedAt = 0, latestRequest = 0, prefetchPromise = null, backgroundRefresh = null, savePending = false;
   let activeWrites = 0;
   let activeUploads = 0;
@@ -1116,12 +1119,38 @@
       <nav class="td-tabs" aria-label="Technician profile sections">${["Overview", "Today's Jobs", "Future Jobs", "Attendance", "Notes"].map(tab => `<button class="${state.technicianTab === tab ? "active" : ""}" data-action="td-tab" data-tab="${tab}" aria-current="${state.technicianTab === tab ? "page" : "false"}">${tab}</button>`).join("")}</nav><div class="td-profile-body">${tabContent}</div></section>`;
   }
 
+  function reportViewSwitch() {
+    return `${state.reportReturnView === 'grid' ? `<button class="maint-outline sr-grid-back" data-action="sr-grid-return">${icon('arrow-left')}Back to Grid</button>` : ''}<div class="sr-view-switch" role="group" aria-label="Service report view"><button data-action="sr-view" data-view="grid" aria-pressed="${state.reportView === 'grid'}" title="Grid View" aria-label="Grid View">${icon('grid-2x2')}</button><button data-action="sr-view" data-view="three-panel" aria-pressed="${state.reportView === 'three-panel'}" title="Three-Panel View" aria-label="Three-Panel View">${icon('columns-3')}</button><button data-action="sr-view" data-view="standard" aria-pressed="${state.reportView === 'standard'}" title="Current View" aria-label="Current View">${icon('list')}</button></div>`;
+  }
+
+  function returnToReportGrid() {
+    state.reportView = 'grid'; state.reportReturnView = ''; state.reportGridMenuId = '';
+    state.reportPreviewFileId = ''; state.pageNumber.reports = state.reportGridReturnPage || 1;
+    return render();
+  }
+
+  function reportPanelContext() { return {state, esc, icon, selected, iconButton, reportDay, reportTechnicianNames, dashAvatar, tech, canReEditApprovedReport, canEditReport, canDeleteReport}; }
+
+  const reportNumberOrder = new Intl.Collator(undefined, {numeric:true});
   function reports() {
+    const threePanel = state.reportView === 'three-panel';
+    const gridView = state.reportView === 'grid';
+    const pageSize = gridView ? 9 : state.reportPageSize;
+    // Index once per render instead of scanning all linked records for every report.
+    const jobsById = new Map(state.data.workOrders.map(item => [item.id,item]));
+    const contractsById = new Map(state.data.contracts.map(item => [item.id,item]));
+    const techsById = new Map(state.data.technicians.map(item => [item.id,item]));
+    const techsByName = new Map();
+    state.data.technicians.forEach((person,index) => {
+      const name = person.name.toLowerCase().trim();
+      if (!techsByName.has(name)) techsByName.set(name,[]);
+      techsByName.get(name).push({id:person.id,index});
+    });
     const all = state.data.reports.map(item => {
-      const linked = job(item.workOrderId);
-      const agreement = contract(item.contractId || linked?.contractId);
+      const linked = jobsById.get(item.workOrderId);
+      const agreement = contractsById.get(item.contractId || linked?.contractId);
       const reportedNames = reportTechnicianNames(item.extracted?.technicianName);
-      const reportedTechnicianIds = state.data.technicians.filter(person => reportedNames.some(name => name.toLowerCase() === person.name.toLowerCase().trim())).map(person => person.id);
+      const reportedTechnicianIds = [...new Map(reportedNames.flatMap(name => techsByName.get(name.toLowerCase()) || []).map(person => [person.id,person])).values()].sort((a,b) => a.index-b.index).map(person => person.id);
       return { ...item, customerId: agreement?.customerId || linked?.customerId || "", customerName: agreement?.customerName || linked?.customerName || item.details?.customerName || item.extracted?.customerName || "",
         site: agreement?.site || linked?.site || item.extracted?.siteName || "", serviceDate: linked?.serviceDate || item.extracted?.serviceDate || "",
         serviceTime: linked?.startTime || "", technicianIds: reportedNames.length ? reportedTechnicianIds : (linked?.technicianIds || []),
@@ -1142,31 +1171,33 @@
     };
     const query = state.search.reports.toLowerCase().trim();
     const visible = all.filter(item => (!query || [item.number, item.workOrderNumber, item.customerName, item.site,
-      ...item.technicianIds.map(id => tech(id)?.name || "")].join(" ").toLowerCase().includes(query))
+      ...item.technicianIds.map(id => techsById.get(id)?.name || "")].join(" ").toLowerCase().includes(query))
       && (!applied.customer || item.customerName === applied.customer) && (!applied.site || item.site === applied.site)
       && (!applied.technician || item.technicianIds.includes(applied.technician))
       && (state.status.reports === "all" || item.status === state.status.reports) && rangeMatch(item));
     visible.sort((a, b) => state.reportSort === "oldest" ? String(a.submittedAt).localeCompare(String(b.submittedAt))
-      : state.reportSort === "number" ? String(a.number).localeCompare(String(b.number), undefined, { numeric: true })
+      : state.reportSort === "number" ? reportNumberOrder.compare(String(a.number), String(b.number))
       : String(b.submittedAt).localeCompare(String(a.submittedAt)));
     if (state.recordId && state.selectedReportId === state.recordId) {
       const linkedIndex = visible.findIndex(item => item.id === state.recordId);
-      if (linkedIndex >= 0) state.pageNumber.reports = Math.floor(linkedIndex / state.reportPageSize) + 1;
+      if (linkedIndex >= 0) state.pageNumber.reports = Math.floor(linkedIndex / pageSize) + 1;
     }
-    const pageCount = Math.max(1, Math.ceil(visible.length / state.reportPageSize));
+    const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
     state.pageNumber.reports = Math.max(1, Math.min(state.pageNumber.reports || 1, pageCount));
     const currentPage = state.pageNumber.reports;
-    const start = (currentPage - 1) * state.reportPageSize;
-    const pageItems = visible.slice(start, start + state.reportPageSize);
-    const selectedReport = state.selectedReportId === null ? null : visible.find(item => item.id === state.selectedReportId) || pageItems[0] || null;
+    const start = (currentPage - 1) * pageSize;
+    const pageItems = visible.slice(start, start + pageSize);
+    const selectedReport = state.selectedReportId === null ? null : state.reportView === "standard" ? visible.find(item => item.id === state.selectedReportId) || null : visible.find(item => item.id === state.selectedReportId) || pageItems[0] || null;
     if (selectedReport) state.selectedReportId = selectedReport.id;
-    const count = status => all.filter(item => item.status === status).length;
+    const statusCounts = new Map();
+    all.forEach(item => statusCounts.set(item.status,(statusCounts.get(item.status) || 0)+1));
+    const count = status => statusCounts.get(status) || 0;
     const tone = status => ({ Submitted: "blue", Approved: "green", "Pending Review": "amber", Revision: "red", Rejected: "violet" })[status] || "blue";
     const statusBadge = status => `<span class="sr-badge ${tone(status)}"><i></i>${esc(status)}</span>`;
-    const metric = (label, value, iconName, color, action = "") => `<${action ? "button" : "div"} class="sr-kpi ${color}" ${action ? `data-action="sr-status" data-status="${esc(action)}"` : ""}><span class="sr-kpi-icon">${icon(iconName)}</span><span class="sr-kpi-text"><strong>${value}</strong><small>${label}</small></span><span class="sr-mini-bars" aria-hidden="true"><i></i><i></i><i></i></span></${action ? "button" : "div"}>`;
+    const metric = (label, value, iconName, color, action = "") => `<${action ? "button" : "div"} class="sr-kpi ${color}" ${action ? `data-action="${action === "all" ? "sr-clear" : "sr-status"}" data-status="${esc(action)}"` : ""}><span class="sr-kpi-icon">${icon(iconName)}</span><span class="sr-kpi-text"><strong>${value}</strong><small>${label}</small></span><span class="sr-mini-bars" aria-hidden="true"><i></i><i></i><i></i></span></${action ? "button" : "div"}>`;
     const statusTabs = [["all", "All Reports", all.length], ["Submitted", "Submitted", count("Submitted")], ["Approved", "Approved", count("Approved")],
       ["Pending Review", "Pending Review", count("Pending Review")], ["Revision", "Revision", count("Revision")], ["Rejected", "Rejected", count("Rejected")]];
-    const directoryRows = pageItems.map(item => `<button class="sr-report-row ${item.id === selectedReport?.id ? "selected" : ""}" data-action="open-report" data-id="${esc(item.id)}" aria-current="${item.id === selectedReport?.id ? "true" : "false"}">
+    const directoryRows = threePanel || gridView ? "" : pageItems.map(item => `<button class="sr-report-row ${item.id === selectedReport?.id ? "selected" : ""}" data-action="open-report" data-id="${esc(item.id)}" aria-current="${item.id === selectedReport?.id ? "true" : "false"}">
       <span class="sr-row-icon">${icon("file-text")}</span><span class="sr-row-main"><strong title="${esc(item.number)}">${esc(item.number)}</strong><small>${esc(reportDay(item.serviceDate))}${item.serviceTime ? `, ${esc(timeLabel(item.serviceTime))}` : ""}</small></span>
       <span class="sr-row-work"><strong title="${esc(item.workOrderNumber || "Not linked")}">${esc(item.workOrderNumber || "Not linked")}</strong><small title="${esc(item.customerName)}">${esc(item.customerName || "--")}</small></span>
       <span class="sr-row-site">${icon("building-2")}<span><strong title="${esc(item.customerName)}">${esc(item.customerName || "--")}</strong><small title="${esc(item.site)}">${esc(item.site || "--")}</small></span></span>
@@ -1175,23 +1206,26 @@
     const pageStart = Math.max(1, Math.min(currentPage - 2, pageCount - 4));
     const pageButtons = Array.from({ length: Math.min(5, pageCount - pageStart + 1) }, (_, index) => pageStart + index)
       .map(number => `<button class="${number === currentPage ? "active" : ""}" data-action="sr-page" data-page="${number}" aria-label="Page ${number}" ${number === currentPage ? 'aria-current="page"' : ""}>${number}</button>`).join("");
-    return `${header("Service Reports", "View and manage all submitted maintenance service reports.", "Upload SR", "upload-report", "Search by WO No., customer, site or technician...", false, "sr-toggle-filters", state.reportFiltersOpen)}
-      <div class="maint-body sr-page"><div class="sr-kpis">${metric("Total Reports", all.length, "file-text", "blue")}${metric("Approved", count("Approved"), "circle-check", "green", "Approved")}${metric("Pending Review", count("Pending Review"), "clock-3", "amber", "Pending Review")}${metric("Revision", count("Revision"), "refresh-cw", "red", "Revision")}${metric("Rejected", count("Rejected"), "file-text", "violet", "Rejected")}</div>
+    const directoryHtml = gridView ? "" : threePanel ? window.maintenanceReportPanels.directory({statusTabs,visible,pageItems,selectedReport,statusBadge,currentPage,pageCount,start}, reportPanelContext()) : `<section class="sr-directory"><div class="sr-directory-toolbar"><div class="sr-status-tabs">${statusTabs.map(([value, label, total]) => `<button class="${state.status.reports === value ? "active" : ""} ${tone(value)}" data-action="sr-status" data-status="${esc(value)}">${value === "all" ? "" : "<i></i>"}${esc(label)} <span>(${total})</span></button>`).join("")}</div><label class="sr-sort">${icon("list")}<select data-report-sort aria-label="Sort reports"><option value="newest" ${selected(state.reportSort, "newest")}>Newest First</option><option value="oldest" ${selected(state.reportSort, "oldest")}>Oldest First</option><option value="number" ${selected(state.reportSort, "number")}>Report Number</option></select></label></div>
+      <div class="sr-report-list"><div class="sr-list-heading" aria-hidden="true"><span></span><span>Report / Service Date</span><span class="sr-row-work">Work Order</span><span class="sr-row-site">Customer / Site</span><span class="sr-row-people">Technicians</span><span class="sr-column-status">Status</span><span></span></div>${directoryRows || `<div class="sr-empty">No matching service reports</div>`}</div><div class="sr-pagination"><span>Showing ${visible.length ? start + 1 : 0} to ${Math.min(start + state.reportPageSize, visible.length)} of ${visible.length} reports</span><div><label>Rows per page<select data-report-page-size><option ${selected(state.reportPageSize, 10)}>10</option><option ${selected(state.reportPageSize, 20)}>20</option><option ${selected(state.reportPageSize, 50)}>50</option></select></label>${iconButton("chevron-left", "Previous page", "sr-page-prev", "", currentPage === 1)}${pageButtons}${iconButton("chevron-right", "Next page", "sr-page-next", "", currentPage === pageCount)}</div></div></section>`;
+    const summaryMetric = window.maintenanceReportPanels.metric;
+    const pageHeader = header("Service Reports", "View and manage all submitted maintenance service reports.", "Upload SR", "upload-report", "Search by WO No., customer, site or technician...", false, "sr-toggle-filters", state.reportFiltersOpen).replace('</div></header>', `${reportViewSwitch()}</div></header>`);
+    return `${pageHeader}
+      <div class="maint-body sr-page ${threePanel ? 'sr-three-view' : gridView ? 'sr-grid-view' : 'sr-standard-view'}"><div class="sr-kpis sr-compact-summary">${summaryMetric("Total Reports", all.length, "file-text", "blue", "all")}${summaryMetric("Approved", count("Approved"), "circle-check", "green", "Approved")}${summaryMetric("Pending Review", count("Pending Review"), "clock-3", "amber", "Pending Review")}${summaryMetric("Revision", count("Revision"), "refresh-cw", "red", "Revision")}${summaryMetric("Rejected", count("Rejected"), "file-text", "violet", "Rejected")}</div>
       <div class="sr-filters" id="srFilterPanel" ${state.reportFiltersOpen ? "" : "hidden"}><label>Date Range<select data-report-filter="range"><option value="all" ${selected(draft.range, "all")}>All Dates</option><option value="month" ${selected(draft.range, "month")}>This Month</option><option value="previous" ${selected(draft.range, "previous")}>Last Month</option><option value="30days" ${selected(draft.range, "30days")}>Last 30 Days</option><option value="custom" ${selected(draft.range, "custom")}>Custom Range</option></select></label>
       <label>Customer<select data-report-filter="customer"><option value="">All Customers</option>${customers.map(value => `<option value="${esc(value)}" ${selected(draft.customer, value)}>${esc(value)}</option>`).join("")}</select></label>
       <label>Site / Location<select data-report-filter="site"><option value="">All Locations</option>${sites.map(value => `<option value="${esc(value)}" ${selected(draft.site, value)}>${esc(value)}</option>`).join("")}</select></label>
       <label>Technician<select data-report-filter="technician"><option value="">All Technicians</option>${state.data.technicians.map(item => `<option value="${esc(item.id)}" ${selected(draft.technician, item.id)}>${esc(item.name)}</option>`).join("")}</select></label>
       <label>Status<select data-report-filter="status"><option value="all">All Status</option>${statusTabs.slice(1).map(([value]) => `<option value="${esc(value)}" ${selected(draft.status, value)}>${esc(value)}</option>`).join("")}</select></label>
       <div class="sr-filter-actions"><button class="maint-outline" data-action="sr-clear">Clear</button><button class="maint-primary" data-action="sr-apply">Apply</button></div>${draft.range === "custom" ? `<div class="sr-custom-dates"><label>From<input type="date" data-report-filter="from" value="${esc(draft.from)}"></label><label>To<input type="date" data-report-filter="to" value="${esc(draft.to)}"></label></div>` : ""}</div>
-      <div class="sr-layout ${selectedReport ? "" : "no-detail"}"><section class="sr-directory"><div class="sr-directory-toolbar"><div class="sr-status-tabs">${statusTabs.map(([value, label, total]) => `<button class="${state.status.reports === value ? "active" : ""} ${tone(value)}" data-action="sr-status" data-status="${esc(value)}">${value === "all" ? "" : "<i></i>"}${esc(label)} <span>(${total})</span></button>`).join("")}</div><label class="sr-sort">${icon("list")}<select data-report-sort aria-label="Sort reports"><option value="newest" ${selected(state.reportSort, "newest")}>Newest First</option><option value="oldest" ${selected(state.reportSort, "oldest")}>Oldest First</option><option value="number" ${selected(state.reportSort, "number")}>Report Number</option></select></label></div>
-      <div class="sr-report-list">${directoryRows || `<div class="sr-empty">No matching service reports</div>`}</div><div class="sr-pagination"><span>Showing ${visible.length ? start + 1 : 0} to ${Math.min(start + state.reportPageSize, visible.length)} of ${visible.length} reports</span><div><label>Rows per page<select data-report-page-size><option ${selected(state.reportPageSize, 10)}>10</option><option ${selected(state.reportPageSize, 20)}>20</option><option ${selected(state.reportPageSize, 50)}>50</option></select></label>${iconButton("chevron-left", "Previous page", "sr-page-prev", "", currentPage === 1)}${pageButtons}${iconButton("chevron-right", "Next page", "sr-page-next", "", currentPage === pageCount)}</div></div></section>
-      ${selectedReport ? reportDetail(selectedReport) : ""}</div></div>`;
+      ${gridView ? `<div class="sr-grid-layout ${state.reportGridDetailOpen && selectedReport ? 'has-detail' : ''}">${window.maintenanceReportGrid.render({visible,pageItems,currentPage,pageCount,start,statusTabs,statusBadge,tone},reportPanelContext())}${state.reportGridDetailOpen && selectedReport ? reportDetail(selectedReport) : ''}</div>` : `      <div class="sr-layout ${selectedReport ? "" : "no-detail"}">${directoryHtml}${threePanel ? window.maintenanceReportPanels.preview(selectedReport, reportPanelContext()) : ""}
+      ${selectedReport ? reportDetail(selectedReport, threePanel) : threePanel ? '<section class="sr-detail sr-panel-empty"><p>Select a report to view its details.</p></section>' : ""}</div>`}</div>`;
   }
 
-  function reportDetail(item) {
+  function reportDetail(item, threePanel = false) {
     const linked = job(item.workOrderId);
     const agreement = contract(item.contractId || linked?.contractId);
-    const tabs = ["Report Details", "Checklist", "Images", "History"];
+    const tabs = threePanel ? ["Report Details", "Checklist", "History"] : ["Report Details", "Checklist", "Images", "History"];
     const attached = (item.fileIds || []).map(id => state.data.files.find(file => file.id === id)).filter(Boolean);
     const images = attached.filter(file => file.mimeType?.startsWith("image/"));
     const original = attached.find(file => file.id === item.originalFileId);
@@ -1218,8 +1252,8 @@
         ${agreement ? infoItem("AMC Site Location", esc(agreement.site || "--"), "map-pin") : ""}
         ${infoItem("Service Type", esc(linked?.workType || item.type || "--"), "wrench")}
         ${infoItem("Assigned Technicians", names.length ? `<span class="sr-assigned-avatars">${namedTechnicians.slice(0, 4).map(dashAvatar).join("")}</span><span class="sr-assigned-names">${esc(names.join(", "))}</span>` : "--", "users-round")}</div></div>
-        <section class="sr-gallery"><div class="sr-section-heading"><h3>Service Report Images (${images.length})</h3><button data-action="report-tab" data-tab="Images">View All</button></div><div class="sr-gallery-strip">${images.length ? images.slice(0, 4).map(file => attachment(file, true)).join("") : `<span class="sr-empty-inline">No report images attached.</span>`}${images.length > 4 ? `<button class="sr-gallery-more" data-action="report-tab" data-tab="Images">+${images.length - 4}</button>` : ""}</div>${original ? `<a class="sr-original-link" href="/api/maintenance/files/${encodeURIComponent(original.id)}" target="_blank" rel="noopener">${icon("file-text")}View Original Handwritten Report</a>` : ""}</section>
-        <section class="sr-description">${icon("file-text")}<div><h3>Description of Work</h3><p>${esc(description)}</p>${item.details?.materialsUsed ? `<p><strong>Materials used:</strong> ${esc(item.details.materialsUsed)}</p>` : ""}${item.details?.remarks ? `<p><strong>Remarks:</strong> ${esc(item.details.remarks)}</p>` : ""}</div></section>`;
+        ${threePanel ? '' : `        <section class="sr-gallery"><div class="sr-section-heading"><h3>Service Report Images (${images.length})</h3><button data-action="report-tab" data-tab="Images">View All</button></div><div class="sr-gallery-strip">${images.length ? images.slice(0, 4).map(file => attachment(file, true)).join("") : `<span class="sr-empty-inline">No report images attached.</span>`}${images.length > 4 ? `<button class="sr-gallery-more" data-action="report-tab" data-tab="Images">+${images.length - 4}</button>` : ""}</div>${original ? `<a class="sr-original-link" href="/api/maintenance/files/${encodeURIComponent(original.id)}" target="_blank" rel="noopener">${icon("file-text")}View Original Handwritten Report</a>` : ""}</section>`}${threePanel ? `<section class="sr-three-description"><h3>${icon('file-text')}Description of Work Done</h3><p>${esc(description)}</p></section><section class="sr-three-description"><h3>${icon('layers')}Materials Used</h3><p>${esc(item.details?.materialsUsed || item.extracted?.materialsUsed || 'No materials recorded.')}</p>${item.details?.remarks ? `<p><strong>Remarks:</strong> ${esc(item.details.remarks)}</p>` : ''}</section>` : `
+        <section class="sr-description">${icon("file-text")}<div><h3>Description of Work</h3><p>${esc(description)}</p>${item.details?.materialsUsed ? `<p><strong>Materials used:</strong> ${esc(item.details.materialsUsed)}</p>` : ""}${item.details?.remarks ? `<p><strong>Remarks:</strong> ${esc(item.details.remarks)}</p>` : ""}</div></section>`}`;
     } else if (state.reportTab === "Checklist") {
       const groups = Object.entries(item.checklist || {});
       content = item.type === "Digital Checklist" && groups.length ? `<div class="sr-checklist">${groups.map(([group, entries]) => `<section><h3>${esc(group === "indoor" ? "Indoor Unit" : group === "outdoor" ? "Outdoor Unit" : group)}</h3>${Object.entries(entries || {}).map(([label, value]) => `<div class="sr-check-item"><strong>${esc(label)}</strong>${badge(value?.value || "--")}<small>${esc(value?.note || "")}</small></div>`).join("")}</section>`).join("")}</div>`
@@ -1244,8 +1278,8 @@
     const previewIndex = images.findIndex(file => file.id === state.reportPreviewFileId);
     const preview = previewIndex >= 0 ? `<div class="sr-preview" role="dialog" aria-modal="true" aria-label="Report image preview"><div class="sr-preview-top"><strong>${esc(images[previewIndex].originalName)}</strong><button data-action="sr-preview-close" aria-label="Close image preview">${icon("x")}</button></div><div class="sr-preview-stage"><button data-action="sr-preview-prev" aria-label="Previous image" ${images.length < 2 ? "disabled" : ""}>${icon("chevron-left")}</button><img src="/api/maintenance/files/${encodeURIComponent(images[previewIndex].id)}" alt="${esc(images[previewIndex].originalName)}"><button data-action="sr-preview-next" aria-label="Next image" ${images.length < 2 ? "disabled" : ""}>${icon("chevron-right")}</button></div><small>${previewIndex + 1} of ${images.length}</small></div>` : "";
     return `<section class="sr-detail"><header class="sr-detail-head"><div><h2>${esc(item.number)} <span class="sr-badge ${({ Submitted: "blue", Approved: "green", "Pending Review": "amber", Revision: "red", Rejected: "violet" })[item.status] || "blue"}"><i></i>${esc(item.status)}</span></h2><p>${esc(stamp(item.submittedAt))} <span>-</span> Submitted by ${esc(submittedBy)}</p></div><div class="sr-detail-actions"><div class="sr-detail-tools">${iconButton("x", "Close report", "close-report")}<div class="sr-more-wrap">${iconButton("ellipsis", "More report actions", "sr-more")}${state.reportMoreMenu ? `<div class="sr-more-menu"><a data-action="sr-view-pdf" href="/api/maintenance/reports/${encodeURIComponent(item.id)}/pdf" target="_blank" rel="noopener">${icon("file-text")}View PDF</a>${canReEditApprovedReport(item) ? `<button data-action="edit-report" data-id="${esc(item.id)}">${icon("pencil")}Re-Edit</button>` : canEditReport(item) && item.status !== "Approved" ? `<button data-action="edit-report" data-id="${esc(item.id)}">${icon("pencil")}Edit SR</button>` : ""}${canDeleteReport(item) ? `<button class="maint-delete-option" data-action="delete-request" data-kind="reports" data-id="${esc(item.id)}">${icon("trash-2")} Delete Service Report</button>` : ""}</div>` : ""}</div></div></div></header>
-      <nav class="sr-detail-tabs" aria-label="Service report sections">${tabs.map(tab => `<button data-action="report-tab" data-tab="${tab}" class="${tab === state.reportTab ? "active" : ""}" aria-current="${tab === state.reportTab ? "page" : "false"}">${tab === "Images" ? `Images (${images.length})` : tab}</button>`).join("")}</nav>
-      <div class="sr-detail-body">${content}</div>${item.status !== "Approved" ? `<div class="sr-review-actions"><button class="maint-primary" data-action="review-approve" data-id="${esc(item.id)}">${icon("check")}Approve</button><button class="maint-outline" data-action="review-revision" data-id="${esc(item.id)}">Request Revision</button><button class="maint-outline danger" data-action="review-reject" data-id="${esc(item.id)}">Reject</button></div>` : ""}${preview}</section>`;
+      <nav class="sr-detail-tabs" aria-label="Service report sections">${tabs.map(tab => `<button data-action="report-tab" data-tab="${tab}" class="${tab === state.reportTab ? "active" : ""}" aria-current="${tab === state.reportTab ? "page" : "false"}">${tab === "Images" ? `Images (${images.length})` : threePanel && tab === "Report Details" ? "Details" : tab}</button>`).join("")}</nav>
+      <div class="sr-detail-body">${content}</div>${item.status !== "Approved" ? `<div class="sr-review-actions"><button class="maint-primary" data-action="review-approve" data-id="${esc(item.id)}">${icon("check")}Approve</button><button class="maint-outline" data-action="review-revision" data-id="${esc(item.id)}">Request Revision</button><button class="maint-outline danger" data-action="review-reject" data-id="${esc(item.id)}">Reject</button></div>` : ""}${state.reportView === "grid" ? "" : preview}</section>`;
   }
 
   function formField(label, name, value = "", type = "text", required = false, extra = "") {
@@ -1450,6 +1484,7 @@
     const preserveScroll = key === lastRenderKey;
     const scrollTop = preserveScroll ? scroller?.scrollTop || 0 : 0;
     const windowScroll = preserveScroll ? window.scrollY : 0;
+    const panelScroll = ['.sr-three-directory-list', '.sr-document-viewport', '.sr-three-view .sr-detail-body'].map(selector => ({selector, top: root.querySelector(selector)?.scrollTop || 0, left: root.querySelector(selector)?.scrollLeft || 0}));
     const drawerScroll = root.querySelector(".maint-drawer-scroll")?.scrollTop || 0;
     const active = document.activeElement;
     const restoreFocus = preserveScroll && lastRenderedDrawer === state.drawer && root.contains(active) && active.matches?.("input, select, textarea");
@@ -1467,6 +1502,13 @@
       : state.page === "technicians" ? technicians() : state.page === "reports" ? reports() : dashboard();
     root.innerHTML = `<div class="maint-page ${state.page === "customers" ? "maint-customers-page" : state.page === "amc" ? state.recordId ? "maint-amc-full-page" : "maint-amc-page" : state.page === "billing" ? "maint-billing-page" : state.page === "schedule" ? "maint-pm-page" : state.page === "work-orders" ? state.recordId ? "maint-wo-detail-page" : "maint-wo-page" : state.page === "technicians" ? "maint-tech-page" : state.page === "reports" ? "maint-reports-page" : ""}">${content}${state.message ? `<div class="maint-toast" role="status">${esc(state.message)}</div>` : ""}${drawer()}</div>`;
     syncWriteIndicator();
+    window.maintenanceReportPanels?.syncPdf(root, state);
+    if (preserveScroll && state.reportView === 'three-panel') panelScroll.forEach(({selector,top,left},index) => {
+      const panel = root.querySelector(selector);
+      if (panel && (index === 0 || lastRenderedReportId === state.selectedReportId && (index !== 1 || lastRenderedDocumentId === state.reportDocumentId))) { panel.scrollTop = top; panel.scrollLeft = left; }
+    });
+    lastRenderedReportId = state.selectedReportId;
+    lastRenderedDocumentId = state.reportDocumentId;
     document.body.classList.toggle("maint-drawer-open", !!state.drawer);
     if (scroller) scroller.scrollTop = scrollTop;
     const nextDrawerScroll = root.querySelector(".maint-drawer-scroll");
@@ -1732,14 +1774,23 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  root.addEventListener('error', event => {
+    const image = event.target;
+    if (!image.matches?.('[data-sr-grid-thumbnail]')) return;
+    image.hidden = true;
+    const placeholder = image.parentElement?.querySelector('.sr-grid-document-placeholder');
+    if (placeholder) placeholder.hidden = false;
+  }, true);
+
   root.addEventListener("click", async event => {
     const customerInput = root.querySelector("#maintReportEditForm [data-report-customer-input]");
     if (customerInput && !event.target.closest(".maint-report-customer")) hideReportCustomerOptions(customerInput);
     const pickerInput = root.querySelector(".maint-drawer [data-customer-query]");
     if (pickerInput && !event.target.closest(".maint-customer-picker")) hideCustomerPickerOptions(pickerInput);
     const button = event.target.closest("[data-action]");
-    if (!button) { if (state.amcMenuId || state.pmMenuId || state.workOrderMenuId || state.workOrderDetailMenu || state.technicianMoreMenu || state.reportMoreMenu) { state.amcMenuId = ""; state.pmMenuId = ""; state.workOrderMenuId = ""; state.workOrderDetailMenu = false; state.technicianMoreMenu = false; state.reportMoreMenu = false; render(); } return; }
+    if (!button) { if (state.reportGridMenuId || state.amcMenuId || state.pmMenuId || state.workOrderMenuId || state.workOrderDetailMenu || state.technicianMoreMenu || state.reportMoreMenu) { state.reportGridMenuId = ""; state.amcMenuId = ""; state.pmMenuId = ""; state.workOrderMenuId = ""; state.workOrderDetailMenu = false; state.technicianMoreMenu = false; state.reportMoreMenu = false; render(); } return; }
     const action = button.dataset.action, id = button.dataset.id || "";
+    if (['edit-report', 'delete-request'].includes(action)) state.reportGridMenuId = '';
     if (action === "customer-pick") { event.preventDefault(); event.stopPropagation(); if (button.dataset.pointerSelected) delete button.dataset.pointerSelected; else chooseCustomer(button); return; }
     if (action === "report-customer-choice") {
       const chosen = contract(button.dataset.id);
@@ -1969,6 +2020,42 @@
       catch (error) { handleError(error); } return;
     }
     if (action === "close-technician") { state.selectedTechnicianId = null; return render(); }
+    if (action === 'sr-grid-menu') { state.reportGridMenuId = state.reportGridMenuId === id ? '' : id; return render(); }
+    if (action === 'sr-grid-open') {
+      if (!report(id)) return;
+      state.reportGridDetailOpen = true;
+      state.selectedReportId = id; state.reportTab = 'Report Details'; state.reportPreviewFileId = ''; state.reportMoreMenu = false; state.reportGridMenuId = '';
+      return render();
+    }
+    if (action === 'sr-grid-return') return returnToReportGrid();
+    if (action === 'sr-view') {
+      const nextView = ['three-panel', 'grid'].includes(button.dataset.view) ? button.dataset.view : 'standard';
+      if (state.reportView === nextView) return;
+      if (state.reportView === 'grid' || nextView === 'grid') state.pageNumber.reports = 1;
+      state.reportView = nextView; if (nextView === 'standard') state.selectedReportId = null; else if (state.selectedReportId === null) state.selectedReportId = ''; state.reportGridDetailOpen = false; state.reportReturnView = ''; state.reportGridMenuId = '';
+      if (state.reportView === 'three-panel' && state.reportTab === 'Images') state.reportTab = 'Report Details';
+      state.reportMoreMenu = false;
+      try { localStorage.setItem('maintenance-service-report-view', state.reportView); } catch {}
+      return render();
+    }
+    if (action === 'sr-document-in' || action === 'sr-document-out' || action === 'sr-document-reset') {
+      state.reportDocumentZoom = action === 'sr-document-reset' ? 100 : Math.max(25, Math.min(250, state.reportDocumentZoom + (action === 'sr-document-in' ? 25 : -25)));
+      const image = root.querySelector('[data-sr-document-image]'); if (image) image.style.width = `${state.reportDocumentZoom}%`;
+      const label = root.querySelector('.sr-document-zoom'); if (label) label.textContent = `${state.reportDocumentZoom}%`;
+      window.maintenanceReportPanels.syncPdf(root, state); return;
+    }
+    if (action === 'sr-document-prev' || action === 'sr-document-next') {
+      const files = window.maintenanceReportPanels.files(report(state.selectedReportId), state.data);
+      const index = files.findIndex(file => file.id === state.reportDocumentId);
+      if (files.length) state.reportDocumentId = files[(index + (action === 'sr-document-next' ? 1 : -1) + files.length) % files.length].id;
+      state.reportDocumentZoom = 100; return render();
+    }
+    if (action === 'sr-document-fullscreen') {
+      const panel = root.querySelector('.sr-document-panel');
+      if (document.fullscreenElement === panel && document.exitFullscreen) return document.exitFullscreen().catch(() => {});
+      if (panel?.requestFullscreen) return panel.requestFullscreen().catch(() => notice('Use View Original to open the document.'));
+      return notice('Use View Original to open the document.');
+    }
     if (action === "open-report") { state.selectedReportId = id; state.reportTab = "Report Details"; state.reportPreviewFileId = ""; return state.page === "reports" ? render() : navigate("reports", id); }
     if (action === "upload-report") { state.srUpload = { loading: false, message: "Choose a service report image or PDF. It will open in Edit after upload." }; return openDrawer("report-upload"); }
     if (action === "edit-report") {
@@ -1976,7 +2063,7 @@
       if (!item || !canEditReport(item) || (item.status === "Approved" && !canReEditApprovedReport(item))) return;
       return openDrawer("report-edit", id);
     }
-    if (action === "close-report") { state.selectedReportId = null; state.reportPreviewFileId = ""; return render(); }
+    if (action === "close-report") { if (state.reportView === "grid") { state.reportGridDetailOpen = false; state.selectedReportId = null; state.reportPreviewFileId = ""; return render(); } if (state.reportReturnView === 'grid') return returnToReportGrid(); state.selectedReportId = null; state.reportPreviewFileId = ""; return render(); }
     if (action === "report-tab") { state.reportTab = button.dataset.tab; return render(); }
     if (action === "sr-toggle-filters") { state.reportFiltersOpen = !state.reportFiltersOpen; return render(); }
     if (action === "sr-status") { state.status.reports = button.dataset.status; state.reportFilterDraft.status = state.status.reports; state.reportFilters.status = state.status.reports; state.pageNumber.reports = 1; if (state.selectedReportId !== null) state.selectedReportId = ""; state.reportPreviewFileId = ""; return render(); }
@@ -2203,6 +2290,10 @@
     if (input.matches("[data-wo-filter]")) { state.workOrderDraft[input.dataset.woFilter] = input.value; if (input.dataset.woFilter === "range") render(); return; }
     if (input.matches("[data-amc-sort]")) { state.amcSort = input.value; return render(); }
     if (input.matches("[data-report-filter]")) { state.reportFilterDraft[input.dataset.reportFilter] = input.value; if (input.dataset.reportFilter === "range") render(); return; }
+    if (input.matches('[data-report-quick-status]')) {
+      state.status.reports = input.value; state.reportFilterDraft.status = input.value; state.reportFilters.status = input.value;
+      state.pageNumber.reports = 1; if (state.selectedReportId !== null) state.selectedReportId = ''; state.reportPreviewFileId = ''; return render();
+    }
     if (input.matches("[data-report-sort]")) { state.reportSort = input.value; state.pageNumber.reports = 1; if (state.selectedReportId !== null) state.selectedReportId = ""; return render(); }
     if (input.matches("[data-report-page-size]")) { state.reportPageSize = Number(input.value); state.pageNumber.reports = 1; if (state.selectedReportId !== null) state.selectedReportId = ""; return render(); }
     if (input.matches("[data-tech-availability]")) { state.technicianAvailability = input.value; return render(); }

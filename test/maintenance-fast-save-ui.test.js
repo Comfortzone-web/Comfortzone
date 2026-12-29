@@ -37,6 +37,8 @@ test("AMC save shows the confirmed record without waiting for the summary refres
     Date, Intl, CSS: { escape: value => value }, setTimeout
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-billing.js"), "utf8"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-three-panel.js"), "utf8"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-report-grid.js"), "utf8"), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance.js"), "utf8"), context);
   await context.window.maintenanceModule.open("amc");
   const click = () => listeners.click({ target: { dataset: { action: "save-amc" }, classList: { contains: () => false },
@@ -121,6 +123,8 @@ test("editing an AMC immediately updates linked work orders and reports", async 
     Date, Intl, CSS: { escape: value => value }, setTimeout
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-billing.js"), "utf8"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-three-panel.js"), "utf8"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-report-grid.js"), "utf8"), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance.js"), "utf8"), context);
   await context.window.maintenanceModule.open("amc");
   const click = (action, id = "") => listeners.click({ target: { dataset: { action, id }, classList: { contains: () => false }, closest() { return this; } } });

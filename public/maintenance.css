@@ -1223,3 +1223,76 @@
   .mb-main-page .mb-billing-list-table .mb-action-menu { margin: 0; }
   .mb-main-page .mb-billing-list-table .mb-action-menu summary { width: 42px; height: 40px; border-color: #d8e5f5; background: #f5f9ff; }
 }
+
+/* Service report register: identical column tracks regardless of badge or avatar content. */
+.maint-reports-page .sr-report-list {
+  --sr-register-columns: 24px minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.35fr) 72px 104px 12px;
+  gap: 0;
+  border: 1px solid #dbe6f3;
+  border-radius: 9px;
+  background: #fff;
+  overflow: hidden;
+}
+.maint-reports-page .sr-list-heading,
+.maint-reports-page .sr-report-row {
+  display: grid;
+  box-sizing: border-box;
+  grid-template-columns: var(--sr-register-columns);
+  align-items: center;
+  column-gap: 8px;
+  padding: 12px;
+}
+.maint-reports-page .sr-list-heading {
+  min-height: 36px;
+  padding-block: 7px;
+  border-bottom: 1px solid #dbe6f3;
+  background: #eef4fb;
+  color: #415b7d;
+  font-size: 10px;
+  line-height: 1.4;
+  font-weight: 650;
+}
+.maint-reports-page .sr-list-heading > * { min-width: 0; overflow-wrap: anywhere; }
+.maint-reports-page .sr-list-heading .sr-row-work { border: 0; padding: 0; }
+.maint-reports-page .sr-list-heading .sr-row-people,
+.maint-reports-page .sr-column-status { justify-content: center; text-align: center; }
+.maint-reports-page .sr-report-row {
+  min-height: 56px;
+  padding-block: 7px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid #e2eaf5;
+  border-radius: 0;
+  box-shadow: none;
+  background: #fff;
+}
+.maint-reports-page .sr-report-row:nth-of-type(even) { background: #f5f9ff; }
+.maint-reports-page .sr-report-row:last-child { border-bottom: 0; }
+.maint-reports-page .sr-report-row:hover { background: #e8f3f7; }
+.maint-reports-page .sr-report-row.selected { background: #dceaff; box-shadow: inset 3px 0 #0868f9; }
+.maint-reports-page .sr-report-row:focus-visible { outline: 2px solid #0868f9; outline-offset: -2px; }
+.maint-reports-page .sr-report-row > * { min-width: 0; }
+.maint-reports-page .sr-report-row strong { white-space: normal; overflow-wrap: anywhere; font-size: 11px; line-height: 1.4; }
+.maint-reports-page .sr-report-row small { white-space: normal; overflow-wrap: anywhere; font-size: 10px; line-height: 1.4; }
+.maint-reports-page .sr-row-main,
+.maint-reports-page .sr-row-work { padding-right: 8px; }
+.maint-reports-page .sr-row-site { align-items: center; }
+.maint-reports-page .sr-row-site > .maint-icon { flex-shrink: 0; }
+.maint-reports-page .sr-report-row .sr-row-people { justify-content: center; }
+.maint-reports-page .sr-report-row .sr-row-people .dash-avatar,
+.maint-reports-page .sr-report-row .sr-row-people em { width: 20px; height: 20px; margin-left: -5px; }
+.maint-reports-page .sr-report-row .sr-row-people > :first-child { margin-left: 0; }
+.maint-reports-page .sr-report-row .sr-badge { justify-self: center; min-width: 0; width: 100%; padding: 5px 6px; font-size: 9px; }
+.maint-reports-page .sr-report-row > .maint-icon { justify-self: end; }
+.maint-reports-page .sr-report-list .sr-empty { border: 0; border-radius: 0; }
+@media (max-width: 800px) {
+  .maint-reports-page .sr-report-list { --sr-register-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr) 104px 12px; }
+  .maint-reports-page .sr-list-heading .sr-row-site,
+  .maint-reports-page .sr-list-heading .sr-row-people { display: none; }
+}
+@media (max-width: 520px) {
+  .maint-reports-page .sr-report-list { --sr-register-columns: 20px minmax(0, 1fr) 100px 10px; }
+  .maint-reports-page .sr-list-heading .sr-row-work { display: none; }
+  .maint-reports-page .sr-list-heading,
+  .maint-reports-page .sr-report-row { column-gap: 6px; padding-inline: 9px; }
+}

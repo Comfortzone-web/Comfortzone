@@ -49,9 +49,11 @@ test("service report directory, filters, details and review controls remain live
       String(url).includes("/reports/upload?submit=1")
         ? { report: uploadedReport, file: { id: "uploaded-file", originalName: "paper.jpg", mimeType: "image/jpeg", kind: "original" } }
         : summary }),
+    localStorage: {getItem: () => "standard", setItem() {}},
     Intl, Date, FormData, CSS: { escape: value => value }, setTimeout
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-billing.js"), "utf8"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance-three-panel.js"), "utf8"), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../public/maintenance.js"), "utf8"), context);
   await context.window.maintenanceModule.open("reports");
   const click = async (action, extra = {}) => {
@@ -65,6 +67,8 @@ test("service report directory, filters, details and review controls remain live
   assert.match(root.innerHTML, /All Reports <span>\(12\)/);
   assert.match(root.innerHTML, /Showing 1 to 10 of 12 reports/);
   assert.match(root.innerHTML, /SR-2026-048/);
+  assert.doesNotMatch(root.innerHTML, /class="sr-detail"/);
+  await click("open-report", {id:"r1"});
   assert.match(root.innerHTML, /Cleaned filters and checked cooling/);
   assert.match(root.innerHTML, /AMC-2026-014/);
   await click("sr-more");
@@ -191,7 +195,7 @@ test("service report directory, filters, details and review controls remain live
   assert.match(root.innerHTML, /data-action="open-report" data-id="r12"/);
   await click("sr-page-next");
   assert.match(root.innerHTML, /Showing 11 to 12 of 12 reports/);
-  assert.match(root.innerHTML, /aria-current="true"/);
+  assert.doesNotMatch(root.innerHTML, /class="sr-detail"/);
   change("[data-report-page-size]", "20");
   assert.match(root.innerHTML, /Showing 1 to 12 of 12 reports/);
   await click("close-report");
