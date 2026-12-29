@@ -229,3 +229,38 @@ test('Indexed report lookups preserve linked fields and numeric sorting with a l
  await h.click('sr-page-next');assert.match(h.root.innerHTML,/10–18 of 1200/);assert.match(h.root.innerHTML,/Service report REPORT-10/);
  assert.equal(h.writes.length,0);
 });
+
+
+test("office upload shows saved progress and opens the original beside flagged fields", async () => {
+ const h = await harness();
+ const image = h.summary.files[0];
+ const submitted = {...h.summary.reports[0], id:"r-uploaded", number:"SR-REVIEW",
+  extraction:{status:"pending"}, details:{}, extracted:{}};
+ const confirmed = {...submitted, extracted:{technicianName:"Hasan Khan, Outside Engineer", unitNumber:"AHU-27"}, extraction:{status:"ready", confidence:{customerName:{level:"uncertain",blank:false}},
+  suggestions:{customerName:[{value:"Cedar Villa"}]}}};
+ let release, extractStarted;
+ const waiting = new Promise(resolve => { extractStarted = resolve; });
+ h.ctx.fetch = async (url) => {
+  const json = value => ({ok:true,headers:{get:()=> "application/json"},json:async()=>value});
+  if (url.includes("extract=deferred")) return json({report:submitted, file:image});
+  if (url.endsWith("/r-uploaded/extract")) {
+   return new Promise(resolve => { release = () => resolve(json(confirmed)); extractStarted(); });
+  }
+  return json(h.summary);
+ };
+ await h.click("upload-report");
+ const pending = h.listeners.change({target:{files:[new Blob(["test"], {type:"image/jpeg"})], dataset:{},
+  matches:selector=>selector==="[data-report-upload]"}});
+ await waiting;
+ assert.match(h.root.innerHTML,/Original saved. Reading handwriting/);
+ release();
+ await pending;
+ assert.match(h.root.innerHTML,/sr-extraction-drawer/);
+ assert.match(h.root.innerHTML,/Original uploaded service report/);
+ assert.match(h.root.innerHTML,/Uncertain · check original/);
+ assert.match(h.root.innerHTML,/Possible matches: Cedar Villa/);
+ assert.match(h.root.innerHTML,/name="extracted_customerName" value=""/);
+ assert.doesNotMatch(h.root.innerHTML,/name="extracted_unitNumber"/);
+ assert.match(h.root.innerHTML,/class="maint-report-tech-tag" title="Registered technician">Hasan Khan/);
+ assert.match(h.root.innerHTML,/class="maint-report-tech-tag is-external" title="Outside technician">Outside Engineer/);
+});

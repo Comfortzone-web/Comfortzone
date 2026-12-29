@@ -1296,3 +1296,43 @@
   .maint-reports-page .sr-list-heading,
   .maint-reports-page .sr-report-row { column-gap: 6px; padding-inline: 9px; }
 }
+.sr-extraction-drawer.maint-drawer { width: min(1100px, 100vw); }
+.sr-extraction-layout { min-width: 0; }
+.sr-extraction-drawer .sr-extraction-layout {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 16px;
+}
+.sr-extraction-original {
+  position: sticky;
+  top: 0;
+  border: 1px solid #dbe6f3;
+  border-radius: 8px;
+  padding: 8px;
+  background: #f5f9ff;
+  max-height: calc(100dvh - 180px);
+  overflow: auto;
+}
+.sr-extraction-original header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; }
+.sr-extraction-original header h3 { margin: 0; font-size: 13px; }
+.sr-extraction-original header a { font-size: 12px; color: #0868ed; }
+.sr-extraction-original img,
+.sr-extraction-original iframe { display: block; width: 100%; border: 0; background: #fff; }
+.sr-extraction-original iframe { height: min(65dvh, 620px); }
+.sr-extraction-original details { padding: 8px 0; font-size: 12px; overflow-wrap: anywhere; }
+.sr-extraction-field { min-width: 0; }
+.sr-extraction-field > small { display: block; font-size: 11px; line-height: 1.35; margin-top: 4px; color: #48658c; }
+.sr-extraction-uncertain input,
+.sr-extraction-uncertain textarea,
+.sr-extraction-uncertain .maint-report-tech-control { border-color: #dfaa53; background: #fffaf0; }
+.sr-extraction-uncertain > small:first-of-type { color: #80520d; }
+@media (max-width: 760px) {
+  .sr-extraction-drawer .sr-extraction-layout { grid-template-columns: minmax(0, 1fr); }
+  .sr-extraction-original { position: static; max-height: 38dvh; }
+}
+#maintReportEditForm .maint-form-grid > .maint-report-technicians,
+#maintReportEditForm .maint-form-grid > .sr-extraction-technicians { grid-column: 1 / -1; min-width: 0; }
+.maint-report-tech-tag.is-external { background: #fff0db; color: #854507; }
+.maint-report-tech-tag.is-external button { color: inherit; }
+.maint-report-tech-tag.is-external button:hover { background: #ffdfb5; }

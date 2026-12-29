@@ -1,5 +1,6 @@
 (() => {
   const root = document.querySelector("#maintenanceRoot");
+  const extractingReports = new Set();
   const state = {
     data: null, page: "dashboard", recordId: "", selectedContractId: "", contractTab: "Overview",
     selectedReportId: "", reportTab: "Report Details", selectedTechnicianId: "", reportMoreMenu: false,
@@ -1279,15 +1280,17 @@
     const preview = previewIndex >= 0 ? `<div class="sr-preview" role="dialog" aria-modal="true" aria-label="Report image preview"><div class="sr-preview-top"><strong>${esc(images[previewIndex].originalName)}</strong><button data-action="sr-preview-close" aria-label="Close image preview">${icon("x")}</button></div><div class="sr-preview-stage"><button data-action="sr-preview-prev" aria-label="Previous image" ${images.length < 2 ? "disabled" : ""}>${icon("chevron-left")}</button><img src="/api/maintenance/files/${encodeURIComponent(images[previewIndex].id)}" alt="${esc(images[previewIndex].originalName)}"><button data-action="sr-preview-next" aria-label="Next image" ${images.length < 2 ? "disabled" : ""}>${icon("chevron-right")}</button></div><small>${previewIndex + 1} of ${images.length}</small></div>` : "";
     return `<section class="sr-detail"><header class="sr-detail-head"><div><h2>${esc(item.number)} <span class="sr-badge ${({ Submitted: "blue", Approved: "green", "Pending Review": "amber", Revision: "red", Rejected: "violet" })[item.status] || "blue"}"><i></i>${esc(item.status)}</span></h2><p>${esc(stamp(item.submittedAt))} <span>-</span> Submitted by ${esc(submittedBy)}</p></div><div class="sr-detail-actions"><div class="sr-detail-tools">${iconButton("x", "Close report", "close-report")}<div class="sr-more-wrap">${iconButton("ellipsis", "More report actions", "sr-more")}${state.reportMoreMenu ? `<div class="sr-more-menu"><a data-action="sr-view-pdf" href="/api/maintenance/reports/${encodeURIComponent(item.id)}/pdf" target="_blank" rel="noopener">${icon("file-text")}View PDF</a>${canReEditApprovedReport(item) ? `<button data-action="edit-report" data-id="${esc(item.id)}">${icon("pencil")}Re-Edit</button>` : canEditReport(item) && item.status !== "Approved" ? `<button data-action="edit-report" data-id="${esc(item.id)}">${icon("pencil")}Edit SR</button>` : ""}${canDeleteReport(item) ? `<button class="maint-delete-option" data-action="delete-request" data-kind="reports" data-id="${esc(item.id)}">${icon("trash-2")} Delete Service Report</button>` : ""}</div>` : ""}</div></div></div></header>
       <nav class="sr-detail-tabs" aria-label="Service report sections">${tabs.map(tab => `<button data-action="report-tab" data-tab="${tab}" class="${tab === state.reportTab ? "active" : ""}" aria-current="${tab === state.reportTab ? "page" : "false"}">${tab === "Images" ? `Images (${images.length})` : threePanel && tab === "Report Details" ? "Details" : tab}</button>`).join("")}</nav>
-      <div class="sr-detail-body">${content}</div>${item.status !== "Approved" ? `<div class="sr-review-actions"><button class="maint-primary" data-action="review-approve" data-id="${esc(item.id)}">${icon("check")}Approve</button><button class="maint-outline" data-action="review-revision" data-id="${esc(item.id)}">Request Revision</button><button class="maint-outline danger" data-action="review-reject" data-id="${esc(item.id)}">Reject</button></div>` : ""}${state.reportView === "grid" ? "" : preview}</section>`;
+      <div class="sr-detail-body">${item.status === "Pending Review" && ["pending", "processing", "failed"].includes(item.extraction?.status)
+        ? `<p class="sr-extraction-status"><button class="maint-outline" data-action="sr-run-extraction" data-id="${esc(item.id)}" ${extractingReports.has(item.id) ? "disabled" : ""}>
+          ${extractingReports.has(item.id) ? "Reading report…" : "Read original with AI"}</button></p>` : ""}${content}</div>${item.status !== "Approved" ? `<div class="sr-review-actions"><button class="maint-primary" data-action="review-approve" data-id="${esc(item.id)}">${icon("check")}Approve</button><button class="maint-outline" data-action="review-revision" data-id="${esc(item.id)}">Request Revision</button><button class="maint-outline danger" data-action="review-reject" data-id="${esc(item.id)}">Reject</button></div>` : ""}${state.reportView === "grid" ? "" : preview}</section>`;
   }
 
   function formField(label, name, value = "", type = "text", required = false, extra = "") {
     return `<label class="maint-field"><span>${esc(label)}${required ? " *" : ""}</span><input name="${name}" type="${type}" value="${esc(value)}" ${required ? "required" : ""} ${extra}></label>`;
   }
 
-  function drawerShell(title, body, actions, dismissOnBackdrop = true) {
-    return `<div class="maint-overlay"${dismissOnBackdrop ? ' data-action="close-drawer"' : ''}><section class="maint-drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+  function drawerShell(title, body, actions, dismissOnBackdrop = true, extraClass = "") {
+    return `<div class="maint-overlay"${dismissOnBackdrop ? ' data-action="close-drawer"' : ''}><section class="maint-drawer${extraClass ? " " + extraClass : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <header><div><h2>${esc(title)}</h2><p>Comfort Zone AC Maintenance</p></div>${iconButton("x", "Close drawer", "close-drawer")}</header>
       <div class="maint-drawer-scroll">${body}</div><footer>${actions}</footer></section></div>`;
   }
@@ -1295,10 +1298,15 @@
   const reportTechnicianNames = value => [...new Map(String(value || "").split(/[,;\n]+/).map(name => name.trim()).filter(Boolean)
     .map(name => [name.toLowerCase(), name])).values()];
 
+  function reportTechnicianTag(person) {
+    const registered = state.data.technicians.some(technician => technician.name.trim().toLowerCase() === person.trim().toLowerCase());
+    return `<span class="maint-report-tech-tag${registered ? "" : " is-external"}" title="${registered ? "Registered technician" : "Outside technician"}">${esc(person)}<button type="button" data-action="report-tech-remove" data-name="${esc(person)}" title="Remove ${esc(person)}" aria-label="Remove ${esc(person)}">${icon("x")}</button></span>`;
+  }
+
   function reportTechnicianField(name, value) {
     const names = reportTechnicianNames(value);
     return `<div class="maint-field maint-report-technicians"><span>Technicians</span><div class="maint-report-tech-control">
-      <div class="maint-report-tech-tags">${names.map(person => `<span class="maint-report-tech-tag">${esc(person)}<button type="button" data-action="report-tech-remove" data-name="${esc(person)}" title="Remove ${esc(person)}" aria-label="Remove ${esc(person)}">${icon("x")}</button></span>`).join("")}</div>
+      <div class="maint-report-tech-tags">${names.map(reportTechnicianTag).join("")}</div>
       <div class="maint-report-tech-entry"><input data-report-tech-input list="maintReportTechnicianOptions" autocomplete="off" aria-label="Add technician"><button type="button" data-action="report-tech-add" title="Add technician" aria-label="Add technician">${icon("plus")}</button></div>
       <input type="hidden" name="${esc(name)}" value="${esc(names.join(", "))}"></div>
       <datalist id="maintReportTechnicianOptions">${state.data.technicians.map(person => `<option value="${esc(person.name)}"></option>`).join("")}</datalist></div>`;
@@ -1307,7 +1315,7 @@
   function updateReportTechnicians(control, names) {
     const people = reportTechnicianNames(names.join(", "));
     control.querySelector('input[type="hidden"]').value = people.join(", ");
-    control.querySelector(".maint-report-tech-tags").innerHTML = people.map(person => `<span class="maint-report-tech-tag">${esc(person)}<button type="button" data-action="report-tech-remove" data-name="${esc(person)}" title="Remove ${esc(person)}" aria-label="Remove ${esc(person)}">${icon("x")}</button></span>`).join("");
+    control.querySelector(".maint-report-tech-tags").innerHTML = people.map(reportTechnicianTag).join("");
   }
 
   function commitReportTechnicianInput(form) {
@@ -1325,7 +1333,7 @@
     return drawerShell("Upload Service Report", `<div class="maint-form">
       <label class="maint-field"><span>Service Report Image or PDF *</span><input type="file" data-report-upload accept="image/*,.pdf,application/pdf" ${upload.loading ? "disabled" : ""}></label>
       <p class="maint-form-hint ${upload.error ? "maint-upload-error" : ""}" role="status">${esc(upload.message || "")}</p>
-      </div>`, `<button class="maint-outline" data-action="close-drawer" ${upload.loading ? "disabled" : ""}>Cancel</button>`);
+      </div>`, `<button class="maint-outline" data-action="close-drawer" ${upload.loading && !upload.saved ? "disabled" : ""}>${upload.saved ? "Close" : "Cancel"}</button>`);
   }
 
   function reportAmcOptions(customerName, siteName, selectedId) {
@@ -1361,25 +1369,64 @@
     input.removeAttribute("aria-activedescendant");
   }
 
+  function reportExtractionField(item, key, markup) {
+    const extraction = item.extraction;
+    if (!extraction || extraction.status === "reviewed") return markup;
+    const confidence = extraction.confidence?.[key];
+    const uncertain = confidence && !confidence.blank && confidence.level !== "high";
+    const duplicate = key === "reportNumber" && extraction.duplicateNumber;
+    const matches = extraction.suggestions?.[key] || [];
+    const originalNames = key === "technicianName" ? extraction.originalFields?.technicianName : "";
+    const namesMatched = originalNames && originalNames !== item.extracted?.technicianName;
+    if (!uncertain && !matches.length && !namesMatched) return markup;
+    const label = confidence?.level === "unreadable" ? "Unreadable · check original" : "Uncertain · check original";
+    return `<div class="sr-extraction-field${key === "technicianName" ? " sr-extraction-technicians" : ""}${uncertain ? " sr-extraction-uncertain" : ""}">${markup}
+      ${duplicate ? `<small>Number already in use: ${esc(duplicate)}</small>` : uncertain ? `<small>${label}</small>` : ""}
+      ${namesMatched ? `<small>Read from report: ${esc(originalNames)}</small>` : ""}
+      ${matches.length ? `<small>Possible matches: ${matches.map(item => esc(item.value)).join(" · ")}</small>` : ""}</div>`;
+  }
+
+  function reportOriginalPreview(file, extraction) {
+    if (!file) return "";
+    const url = `/api/maintenance/files/${encodeURIComponent(file.id)}`;
+    const tables = extraction?.tableRows || [], boxes = extraction?.checkboxes || [];
+    const sections = extraction?.sections || [];
+    const rawNotes = [["workCarriedOut", "Work carried out"], ["materialsUsed", "Materials used"], ["remarks", "Remarks"]]
+      .filter(([key]) => extraction?.originalFields?.[key]);
+    return `<aside class="sr-extraction-original"><header><h3>Original report</h3><a href="${url}" target="_blank" rel="noopener">Open original</a></header>
+      ${file.mimeType === "application/pdf" ? `<iframe src="${url}?preview=1" title="Original service report PDF"></iframe>`
+      : `<img src="${url}" alt="Original uploaded service report" decoding="async">`}
+      ${sections.length || tables.length || boxes.length || rawNotes.length ? `<details><summary>AI transcription</summary>
+        ${rawNotes.map(([key, label]) => `<p><strong>${label} as read:</strong> ${esc(extraction.originalFields[key])}</p>`).join("")}
+        ${sections.map(section => `<p><strong>${esc(section.title)}</strong> ${esc(section.text)}</p>`).join("")}
+        ${tables.map(row => `<p><strong>${esc(row.section)}</strong> ${row.cells.map(esc).join(" · ")}</p>`).join("")}
+        ${boxes.map(box => `<p>${esc(box.label)} <strong>${esc(box.state)}</strong></p>`).join("")}</details>` : ""}</aside>`;
+  }
+
   function reportEditDrawer() {
     const item = report(state.drawerId);
     if (!item) return "";
     const availableJobs = state.data.workOrders.filter(job => job.id === item.workOrderId || (job.status !== "Completed"
       && !state.data.reports.some(other => other.id !== item.id && other.workOrderId === job.id)));
     const fields = [["reportNumber", "Service Report Number"], ["serviceDate", "Service Date"], ["customerName", "Customer Name"], ["siteName", "Site / Location"],
-      ["technicianName", "Technicians"], ["unitNumber", "Unit Number"], ["modelNumber", "Model Number"],
+      ["technicianName", "Technicians"], ["modelNumber", "Model Number"],
       ["serialNumber", "Serial Number"], ["refrigerant", "Refrigerant"], ["quantity", "Quantity"], ["jobCompletion", "Job Completion"]];
     const details = [["workCarriedOut", "Work Carried Out"], ["materialsUsed", "Materials Used"], ["remarks", "Remarks"]];
     const selectedContractId = item.contractId || job(item.workOrderId)?.contractId || "";
     const agreement = contract(selectedContractId);
     const customerName = agreement?.customerName || item.extracted?.customerName || item.details?.customerName || job(item.workOrderId)?.customerName || "";
-    return drawerShell(`${item.status === "Approved" ? "Re-Edit" : "Edit"} ${item.number}`, `<form id="maintReportEditForm" class="maint-form"><p class="maint-form-hint">${item.status === "Approved" ? "Update approved report details. Approval and the uploaded original will be retained." : item.type === "Manual Entry" ? "Update the historical service report details before approval." : "Update the extracted service report details before approval. The uploaded original is retained."}</p>
+    const original = item.extraction && state.data.files.find(file => file.id === item.originalFileId);
+    const extractionHint = item.extraction?.status === "failed" ? "AI reading is unavailable. Read the original and enter the details manually."
+      : item.extraction?.verificationFailed ? "The second reading could not finish. Check flagged fields against the original."
+        : item.extraction?.status === "ready" ? "Compare the extracted fields with the original before saving." : "";
+    return drawerShell(`${item.status === "Approved" ? "Re-Edit" : "Edit"} ${item.number}`, `<div class="sr-extraction-layout">${reportOriginalPreview(original, item.extraction)}<form id="maintReportEditForm" class="maint-form"><p class="maint-form-hint">${item.status === "Approved" ? "Update approved report details. Approval and the uploaded original will be retained." : item.type === "Manual Entry" ? "Update the historical service report details before approval." : "Update the extracted service report details before approval. The uploaded original is retained."}</p>
+      ${extractionHint ? `<p class="maint-form-hint" role="status">${extractionHint}</p>` : ""}
       <label class="maint-field"><span>Link to Work Order (optional)</span><select name="workOrderId" ${item.status === "Approved" || item.type === "Manual Entry" ? "disabled" : ""}><option value="">No linked work order</option>${availableJobs.map(job => `<option value="${esc(job.id)}" ${selected(item.workOrderId, job.id)}>${esc(job.number)} · ${esc(job.customerName)} · ${esc(job.site)}</option>`).join("")}</select></label>
-      <section class="maint-form-section"><div><h3>Report Information</h3></div><div class="maint-form-grid">${fields.map(([key, label]) => key === "technicianName" ? reportTechnicianField(`extracted_${key}`, item.extracted?.[key] || "") : key === "customerName" ? `<div class="maint-field maint-report-customer"><span>Customer Name</span><input name="extracted_customerName" value="${esc(customerName)}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="maintReportCustomerOptions" data-report-customer-input><div class="maint-report-customer-options" id="maintReportCustomerOptions" role="listbox" data-report-customer-options hidden></div></div>` : formField(label, `extracted_${key}`, key === "reportNumber" ? (item.extracted?.reportNumber || item.number) : key === "serviceDate" ? reportDateInput(item.extracted?.serviceDate) : key === "siteName" ? (agreement?.site || item.extracted?.siteName || "") : (item.extracted?.[key] || ""), "text", key === "reportNumber", key === "serviceDate" ? 'placeholder="DD/MM/YYYY" inputmode="numeric"' : "")).join("")}
+      <section class="maint-form-section"><div><h3>Report Information</h3></div><div class="maint-form-grid">${fields.map(([key, label]) => reportExtractionField(item, key, key === "technicianName" ? reportTechnicianField(`extracted_${key}`, item.extracted?.[key] || "") : key === "customerName" ? `<div class="maint-field maint-report-customer"><span>Customer Name</span><input name="extracted_customerName" value="${esc(customerName)}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="maintReportCustomerOptions" data-report-customer-input><div class="maint-report-customer-options" id="maintReportCustomerOptions" role="listbox" data-report-customer-options hidden></div></div>` : formField(label, `extracted_${key}`, key === "reportNumber" ? (item.extracted?.reportNumber || item.number) : key === "serviceDate" ? reportDateInput(item.extracted?.serviceDate) : key === "siteName" ? (agreement?.site || item.extracted?.siteName || "") : (item.extracted?.[key] || ""), "text", key === "reportNumber", key === "serviceDate" ? 'placeholder="DD/MM/YYYY" inputmode="numeric"' : ""))).join("")}
         <label class="maint-field"><span>AMC Register</span><select name="contractId">${reportAmcOptions(customerName, agreement?.site || item.extracted?.siteName, selectedContractId)}</select></label></div></section>
       <section class="maint-form-section"><div><h3>Work Summary</h3></div>
-        ${details.map(([key, label]) => `<label class="maint-field"><span>${label}</span><textarea name="detail_${key}" rows="3">${esc(item.details?.[key] || "")}</textarea></label>`).join("")}</section></form>`,
-      `<button class="maint-outline" data-action="close-drawer">Cancel</button><button class="maint-primary" data-action="save-report-edit">${icon("save")}Save Changes</button>`);
+        ${details.map(([key, label]) => reportExtractionField(item, key, `<label class="maint-field"><span>${label}</span><textarea name="detail_${key}" rows="3">${esc(item.details?.[key] || "")}</textarea></label>`)).join("")}</section></form></div>`,
+      `<button class="maint-outline" data-action="close-drawer">Cancel</button><button class="maint-primary" data-action="save-report-edit">${icon("save")}Save Changes</button>`, true, original ? "sr-extraction-drawer" : "");
   }
 
   function amcDrawer() {
@@ -1728,6 +1775,22 @@
       showSavedRecord();
       notice(`${item.name} saved`);
     } catch (error) { formError(error.message || "Unable to save technician"); } });
+  }
+
+  async function readUploadedReport(id) {
+    if (extractingReports.has(id)) return null;
+    extractingReports.add(id);
+    try {
+      const item = await request(`/api/maintenance/reports/${encodeURIComponent(id)}/extract`, { method: "POST" });
+      // A save or approval from this tab may have finished after extraction returned on the server.
+      const current = report(id);
+      if (current && (current.extraction?.status === "reviewed" || current.status !== "Pending Review")) return current;
+      latestRequest++;
+      upsert("reports", item);
+      return item;
+    } finally {
+      extractingReports.delete(id);
+    }
   }
 
   async function reviewReport(decision) {
@@ -2108,8 +2171,22 @@
     if (action === "schedule-for-amc") { state.amcMenuId = ""; return openDrawer("schedule", "", { contractId: id }); }
     if (action === "new-technician") return openDrawer("technician");
     if (action === "edit-technician") return openDrawer("technician", id);
+    if (action === "sr-run-extraction") {
+      if (extractingReports.has(id)) return;
+      const pending = readUploadedReport(id);
+      render();
+      try {
+        const item = await pending;
+        if (item && state.page === "reports" && !state.drawer && state.selectedReportId === id) openDrawer("report-edit", id);
+        else if (!state.drawer) render();
+      } catch (error) {
+        if (!state.drawer) render();
+        handleError(error);
+      }
+      return;
+    }
     if (action === "review-approve" || action === "review-revision" || action === "review-reject") return openDrawer(action, id);
-    if (action === "close-drawer") return state.drawer === "report-upload" && state.srUpload?.loading ? undefined : closeDrawer();
+    if (action === "close-drawer") return state.drawer === "report-upload" && state.srUpload?.loading && !state.srUpload.saved ? undefined : closeDrawer();
     if (action === "save-amc") return saveAmc();
     if (action === "save-customer") return saveCustomer();
     if (action === "save-schedule-draft") return saveSchedule("draft");
@@ -2303,14 +2380,31 @@
       const file = input.files?.[0];
       if (!file || state.srUpload?.loading) return;
       state.srUpload ||= {};
-      state.srUpload.loading = true; state.srUpload.message = "Uploading and reading report..."; state.srUpload.error = false; render();
+      state.srUpload.loading = true; state.srUpload.message = "Uploading original report…"; state.srUpload.error = false; render();
       const form = new FormData(); form.append("file", file, file.name);
+      const upload = state.srUpload;
       try {
-        const result = await request("/api/maintenance/reports/upload?submit=1", { method: "POST", body: form });
-        const item = result.report;
+        const result = await request("/api/maintenance/reports/upload?submit=1&extract=deferred", { method: "POST", body: form });
+        let item = result.report;
         if (!item?.id) throw new Error("Report was uploaded, but its details could not be opened. Refresh Service Reports to find it.");
         upsert("reports", item);
         if (result.file) upsert("files", result.file);
+        latestRequest++;
+        if (item.extraction?.status === "pending") {
+          upload.saved = true;
+          upload.message = "Original saved. Reading handwriting…";
+          if (state.drawer === "report-upload" && state.srUpload === upload) render();
+          try {
+            item = await readUploadedReport(item.id) || item;
+          } catch {
+            // The report is already saved. It can be opened for manual review.
+            upload.message = "Report saved. AI reading could not finish.";
+          }
+        }
+        if (state.drawer !== "report-upload" || state.srUpload !== upload) {
+          if (!state.drawer) render();
+          return;
+        }
         state.srUpload = null; state.selectedReportId = item.id; state.reportTab = "Report Details";
         state.status.reports = "all"; state.reportFilterDraft = { range: "all", from: "", to: "", customer: "", site: "", technician: "", status: "all" };
         state.reportFilters = { ...state.reportFilterDraft }; state.search.reports = ""; state.pageNumber.reports = 1;
@@ -2319,8 +2413,9 @@
         revalidate();
         return;
       } catch (error) {
-        state.srUpload.loading = false; state.srUpload.message = error.message || "Unable to upload service report";
-        state.srUpload.error = true; return render();
+        if (state.srUpload !== upload) return;
+        upload.loading = false; upload.message = error.message || "Unable to upload service report";
+        upload.error = true; return render();
       }
     }
     if (input.matches("[data-dash-date]")) {

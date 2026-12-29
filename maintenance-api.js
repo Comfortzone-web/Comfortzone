@@ -26,7 +26,7 @@ const CHECKLIST = {
     "Inspect and lubricate pantry exhaust fans."
   ]
 };
-const REPORT_FIELDS = ["reportNumber", "serviceDate", "customerName", "siteName", "technicianName", "unitNumber", "modelNumber", "serialNumber", "refrigerant", "workCarriedOut", "materialsUsed", "quantity", "remarks", "jobCompletion"];
+const { REPORT_FIELDS, extractOfficeReport, matchReportTechnicians } = require("./maintenance-report-extraction");
 const FIELD_SESSION_SECONDS = 90 * 86400;
 const FIELD_SESSION_RENEW_MS = 30 * 86400000;
 const isoNow = () => new Date().toISOString();
@@ -1217,7 +1217,8 @@ function createMaintenanceApi(deps) {
 
       if (parts[0] === "reports" && parts[1] === "upload" && parts.length === 2 && req.method === "POST") {
         const file = await acceptFile(req, { kind: "original" });
-        const extraction = await extractHandwritten(file);
+        const deferred = url.searchParams.get("submit") === "1" && url.searchParams.get("extract") === "deferred";
+        const extraction = deferred ? {} : await extractHandwritten(file);
         if (url.searchParams.get("submit") !== "1") {
           await storage.mutate(store => { store.files.unshift(file); });
           return send(res, 201, { file: publicFile(file), ...extraction });
@@ -1227,19 +1228,74 @@ function createMaintenanceApi(deps) {
           const extracted = Object.fromEntries(REPORT_FIELDS.map(key => [key, trim(extraction.fields?.[key], 1000)]));
           let number = trim(extracted.reportNumber, 100);
           if (!number || reportNumberTaken(store, number)) number = nextReportNumber(store);
-          extracted.reportNumber = number;
+          if (!deferred) extracted.reportNumber = number;
           const details = { customerName: trim(extracted.customerName, 100), workCarriedOut: trim(extracted.workCarriedOut, 4000),
             materialsUsed: trim(extracted.materialsUsed, 2000), remarks: trim(extracted.remarks, 4000) };
           const item = { id: random(), number, workOrderId: "", contractId: "", visitId: "", createdAt: now,
             history: [{ at: now, actor: user.name, action: "Submitted" }], versions: [], type: "Handwritten Upload",
             details, checklist: {}, extracted, fileIds: [file.id], originalFileId: file.id, signatureFileId: "",
             status: "Pending Review", submittedAt: now, submittedBy: user.name, reviewReason: "" };
+          if (deferred) item.extraction = { status: "pending", corrections: [] };
           store.files.unshift(file);
           store.reports.unshift(item);
           addActivity(store, "report", item.id, user.name, `${number} uploaded for office review`);
           return item;
         });
         return send(res, 201, { file: publicFile(file), report, ...extraction });
+      }
+
+      if (parts[0] === "reports" && parts[2] === "extract" && parts.length === 3 && req.method === "POST") {
+        const attempt = random();
+        const original = await storage.mutate(store => {
+          const item = find(store.reports, parts[1]);
+          if (!item || item.type !== "Handwritten Upload" || !item.extraction) fail("Uploaded service report not found", 404);
+          if (item.status !== "Pending Review" || ["ready", "reviewed"].includes(item.extraction.status)) return null;
+          if (item.extraction.status === "processing" && Date.now() - Date.parse(item.extraction.startedAt) < 90000)
+            fail("Extraction is already running. Open the report again shortly.", 409);
+          const file = find(store.files, item.originalFileId);
+          if (!file) fail("Original report file is unavailable", 404);
+          Object.assign(item.extraction, { status: "processing", startedAt: isoNow(), attempt });
+          return file;
+        });
+        if (!original) return send(res, 200, find((await storage.read()).reports, parts[1]));
+
+        let extraction;
+        try {
+          if (!process.env.OPENAI_API_KEY) throw new Error("Vision is not configured");
+          const store = await storage.read();
+          const bytes = await readUpload("maintenance", original.storedName);
+          if (!bytes) throw new Error("Original file unavailable");
+          extraction = await extractOfficeReport(bytes, original, store);
+        } catch {
+          // The original and the saved report remain available for manual entry.
+          extraction = null;
+        }
+        const item = await storage.mutate(store => {
+          const report = find(store.reports, parts[1]);
+          if (!report) fail("Service report not found", 404);
+          if (report.extraction.attempt !== attempt || report.extraction.status !== "processing" || report.status !== "Pending Review") return report;
+          delete report.extraction.attempt;
+          if (!extraction) {
+            report.extraction.status = "failed";
+            return report;
+          }
+          const { fields, polishedNarratives, ...review } = extraction;
+          report.extraction = { ...review, status: "ready", corrections: [], originalFields: fields };
+          report.extracted = { ...fields, ...polishedNarratives,
+            technicianName: matchReportTechnicians(fields.technicianName, store.technicians) };
+          const readNumber = trim(fields.reportNumber, 100);
+          if (readNumber && !reportNumberTaken(store, readNumber, report.id)) report.number = readNumber;
+          else if (readNumber) {
+            report.extracted.reportNumber = "";
+            report.extraction.confidence.reportNumber.level = "uncertain";
+            report.extraction.duplicateNumber = readNumber;
+          }
+          report.details = { customerName: trim(fields.customerName, 100), workCarriedOut: report.extracted.workCarriedOut,
+            materialsUsed: report.extracted.materialsUsed, remarks: report.extracted.remarks };
+          report.updatedAt = isoNow();
+          return report;
+        });
+        return send(res, 200, item);
       }
 
       if (parts[0] === "reports" && parts.length === 1 && req.method === "POST") {
@@ -1321,6 +1377,18 @@ function createMaintenanceApi(deps) {
           const details = { workCarriedOut: trim(body.details?.workCarriedOut, 4000), materialsUsed: trim(body.details?.materialsUsed, 2000),
             remarks: trim(body.details?.remarks, 4000),
             customerName: trim(body.details?.customerName || extracted.customerName || job?.customerName, 100) };
+          if (report.extraction) {
+            const previous = { ...report.extracted, ...Object.fromEntries(["workCarriedOut", "materialsUsed", "remarks"]
+              .map(key => [key, report.details?.[key] || ""])) };
+            const corrected = { ...extracted, workCarriedOut: details.workCarriedOut, materialsUsed: details.materialsUsed, remarks: details.remarks };
+            const correctionTime = isoNow();
+            const corrections = REPORT_FIELDS.filter(key => trim(previous[key], 1000) !== trim(corrected[key], 1000)
+              && !(key === "reportNumber" && !previous[key] && corrected[key] === report.number))
+              .map(key => ({ field: key, before: trim(previous[key], 1000), after: trim(corrected[key], 1000), at: correctionTime, actor: user.name }));
+            report.extraction.corrections = [...(report.extraction.corrections || []), ...corrections].slice(-60);
+            report.extraction.status = "reviewed";
+            delete report.extraction.attempt;
+          }
           Object.assign(report, { number, workOrderId: job?.id || "", contractId, visitId: job?.visitId || "",
             extracted, details, updatedAt: isoNow() });
           report.history ||= [];
@@ -1354,6 +1422,10 @@ function createMaintenanceApi(deps) {
             }
             job.updatedAt = isoNow();
           }
+          if (item.extraction && ["pending", "processing", "failed"].includes(item.extraction.status)) {
+            item.extraction.status = "reviewed";
+            delete item.extraction.attempt;
+          }
           item.history = item.history || [];
           item.history.push({ at: isoNow(), actor: user.name, action: body.decision, reason: item.reviewReason });
           if (job) {
@@ -1375,7 +1447,7 @@ function createMaintenanceApi(deps) {
       if (parts[0] === "files" && parts[1] && req.method === "GET") {
         const file = find((await storage.read()).files, parts[1]);
         if (!file) fail("File not found", 404);
-        return serveFile(res, file);
+        return serveFile(res, file, url.searchParams.get("preview") === "1" && file.kind === "original");
       }
 
       if (parts[0] === "contracts" && parts[2] === "files" && req.method === "POST") {
@@ -1433,11 +1505,11 @@ function createMaintenanceApi(deps) {
     return file;
   }
 
-  async function serveFile(res, file) {
+  async function serveFile(res, file, preview = false) {
     const bytes = await readUpload("maintenance", file.storedName);
     if (!bytes) fail("File is unavailable", 404);
     res.writeHead(200, { "Content-Type": file.mimeType, "Content-Length": bytes.length,
-      "Content-Disposition": `${file.mimeType === "application/pdf" ? "attachment" : "inline"}; filename="${file.originalName}"`,
+      "Content-Disposition": `${file.mimeType === "application/pdf" && !preview ? "attachment" : "inline"}; filename="${file.originalName}"`,
       "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
     return res.end(bytes);
   }
