@@ -15,7 +15,7 @@ test("office Upload SR saves the original before AI, supports corrections, and p
   const field = (value, blank = false) => ({ value, evidence: value, blank, confidence: blank ? "unreadable" : "high",
     region: { left: 0, top: 0, right: 0, bottom: 0 } });
   const raw = { rotation: 0, corners: [], sections: [], tableRows: [], checkboxes: [],
-    fields: { ...Object.fromEntries(REPORT_FIELDS.map(key => [key, field("", true)])),
+    fields: { ...Object.fromEntries([...REPORT_FIELDS, "unitType"].map(key => [key, field("", true)])),
       reportNumber: field("SR-PAPER-17"), customerName: field("Ceder Villa"), refrigerant: field("R-410A"), technicianName: field("Mamir Khan, Outside Engineer"),
       workCarriedOut: { ...field("We change capstor and unit is runing."), polished: "We replaced the capacitor, and the unit is running." } } };
   process.env.OPENAI_API_KEY = "mock-extraction-key";
@@ -67,6 +67,17 @@ test("office Upload SR saves the original before AI, supports corrections, and p
     assert.equal(edited.value.extraction.originalFields.customerName, "Ceder Villa");
     assert(edited.value.extraction.corrections.some(entry => entry.field === "customerName" && entry.after === "Cedar Villa"));
 
+    const blankWork = await request("PUT", reportUrl, { extracted: { ...edited.value.extracted, workCarriedOut: "" }, details: { workCarriedOut: "" } });
+    const corrections = structuredClone(blankWork.value.extraction.corrections);
+    const recovered = await request("POST", reportUrl + "/extract?field=workCarriedOut");
+    assert.equal(recovered.value.details.workCarriedOut, "We replaced the capacitor, and the unit is running.");
+    assert.equal(recovered.value.extracted.customerName, "Cedar Villa");
+    assert.equal(recovered.value.number, "SR-PAPER-17");
+    assert.deepEqual(recovered.value.extraction.corrections, corrections);
+    const callsBeforeRepeat = aiCalls;
+    await request("POST", reportUrl + "/extract?field=workCarriedOut");
+    assert.equal(aiCalls, callsBeforeRepeat, "recovery must never overwrite an existing work description");
+
     const second = await request("POST", url, undefined, image);
     const secondUrl = `/api/maintenance/reports/${second.value.report.id}`;
     hold = true;
@@ -80,6 +91,15 @@ test("office Upload SR saves the original before AI, supports corrections, and p
     const late = await pending;
     assert.equal(late.value.extracted.customerName, "Manually verified");
     assert.equal(late.value.extraction.status, "reviewed");
+    const recoveryProgress = new Promise(resolve => { started = resolve; });
+    const recoveryPending = request("POST", secondUrl + "/extract?field=workCarriedOut");
+    await recoveryProgress;
+    await request("PUT", secondUrl, { extracted: { reportNumber: second.value.report.number, customerName: "Protected customer" },
+      details: { workCarriedOut: "Manually entered work notes" } });
+    release();
+    const recoveredLate = await recoveryPending;
+    assert.equal(recoveredLate.value.details.workCarriedOut, "Manually entered work notes");
+    assert.equal(recoveredLate.value.extracted.customerName, "Protected customer");
     assert.deepEqual(image, savedBytes);
   } finally {
     global.fetch = originalFetch;

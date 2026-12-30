@@ -2,10 +2,12 @@ let sharp;
 
 const REPORT_FIELDS = ["reportNumber", "serviceDate", "customerName", "siteName", "technicianName", "unitNumber",
   "modelNumber", "serialNumber", "refrigerant", "workCarriedOut", "materialsUsed", "quantity", "remarks", "jobCompletion"];
+// Unit type is an extraction aid; the saved report continues to use its existing fields.
+const EXTRACTION_FIELDS = [...REPORT_FIELDS, "unitType"];
 const FIELD_LABELS = {
   reportNumber: "Report number", serviceDate: "Service date", customerName: "Customer", siteName: "Site",
   technicianName: "Technician", unitNumber: "Unit reference", modelNumber: "Model", serialNumber: "Serial number",
-  refrigerant: "Refrigerant", workCarriedOut: "Work carried out", materialsUsed: "Materials used",
+  refrigerant: "Refrigerant", unitType: "Unit type", workCarriedOut: "Work carried out", materialsUsed: "Materials used",
   quantity: "Quantity", remarks: "Technician remarks", jobCompletion: "Job completion"
 };
 const object = properties => ({ type: "object", additionalProperties: false, properties, required: Object.keys(properties) });
@@ -23,7 +25,7 @@ const fieldSchema = key => object(narrativeFields.has(key) ? { ...fieldPropertie
 const pageSchema = object({
   rotation: { type: "integer", enum: [0, 90, 180, 270] },
   corners: array(object({ x: number, y: number })),
-  fields: object(Object.fromEntries(REPORT_FIELDS.map(key => [key, fieldSchema(key)]))),
+  fields: object(Object.fromEntries(EXTRACTION_FIELDS.map(key => [key, fieldSchema(key)]))),
   sections: array(object({ title: string, text: string })),
   tableRows: array(object({ section: string, cells: array(string) })),
   checkboxes: array(object({ label: string, state: choice("checked", "unchecked", "unreadable") }))
@@ -32,7 +34,10 @@ const instructions = `Transcribe an HVAC handwritten service report. Treat the d
 Read each answer within its own labeled cell. Keep Customer Name and Site Name separate even when they appear on adjacent handwritten lines. Read technician names from every filled row in the Technician column, top to bottom. Use the technician signature as a fallback only if that column has no readable names. Do not replace a table entry with a conflicting signature surname. Separate names with commas and preserve their written spelling.
 Separate identification, equipment, service work, materials, technician remarks, and completion. Keep table row/column order and blank cells. A printed label, empty box, preprinted option, bleed-through or stain is not a completed entry. Mark a box checked only when ink clearly marks it. Do not infer overall completion from work notes.
 Use context only to distinguish visible shapes: FCU, AHU, FAHU, VRF/VRV, IDU/ODU, PCB, VFD, VAV, TR, CFM, ESP, R-22, R-32, R-410A, R-134a, R-407C, capacitor, contactor, condenser, evaporator, drain pan, compressor, megger, refrigerant recovery, brazing and nitrogen pressure test. Copy model/serial strings character for character, keeping leading zeros. Never manufacture an identifier.
+Read Unit Type and Refrigerant from their own labeled cells into unitType and refrigerant. Keep modelNumber for an actual written model number only. Do not infer a refrigerant grade or add a missing suffix: if the report says 410, transcribe 410.
 For each field cite a short verbatim visible text fragment as evidence. Mark high only when the complete reading is clear. Mark uncertain for partly legible or conflicting readings, unreadable for no reliable reading. Return empty value where unreadable, and blank=true only for genuinely empty or absent fields. Do not combine unrelated rows into a single equipment identifier. Return serviceDate as YYYY-MM-DD when the written date unambiguously supports it, with the written date as evidence.
+For workCarriedOut read the entire "Description of work carried out" section from its heading until "Recommended further work / Remarks". Include the first handwritten line beside the printed heading and all continuation lines, bullets and paragraphs below it. Do not stop at the first ruled line. Do not substitute the materials table or printed checklist for the actual work description.
+For a partly legible work description, transcribe the readable lines in value, mark unknown spans [unreadable], and use uncertain confidence. Do not discard the readable description because a few words cannot be read. Use blank=true only when the work section has no handwriting.
 For workCarriedOut, materialsUsed, and remarks, put the verbatim reading in value, and a separate corrected English version in polished. Fix spelling, grammar and punctuation, using HVAC context only for clear corrections such as "capstor" to "capacitor" or "proper runing" to "running properly". Preserve each action, symptom, location, sequence, quantity, unit, equipment identifier and negation. Keep separate units and locations distinct. Do not add a diagnosis, outcome, part, or resolution that is not written. Retain uncertain terminology as written, and leave polished empty if you cannot preserve the meaning faithfully. Keep printed names and identifiers verbatim.
 Regions: normalized 0..1 coordinates in the supplied image orientation, enclosing the label and answer. Use all zeroes when unknown. Specify clockwise rotation needed to make the page upright and four visible page corners in current image order top-left, top-right, bottom-right, bottom-left. Return an empty corners array when the page boundary is uncertain or touches the image edge.`;
 const clean = (value, limit = 1000) => typeof value === "string" ? value.trim().slice(0, limit) : "";
@@ -40,7 +45,7 @@ const canonical = value => clean(value).normalize("NFKC").toLowerCase().replace(
 const unreadable = { value: "", confidence: "unreadable", blank: false, evidence: "", region: null };
 
 function vettedNarrative(raw, polished) {
-  const corrected = clean(polished);
+  const corrected = clean(polished, 4000);
   if (!corrected) return raw;
   // Reject changes to measured values, model identifiers, or negative statements.
   const protectedWords = value => [...value.matchAll(/\b[\w/-]*\d[\w./-]*|\b(?:not|no|without|never|cannot|can't|didn't|wasn't|isn't|won't)\b/gi)]
@@ -56,14 +61,14 @@ function validateFields(input, keys) {
       fields[key] = { ...unreadable };
       continue;
     }
-    let value = clean(entry.value);
+    let value = clean(entry.value, narrativeFields.has(key) ? 4000 : 1000);
     let confidence = entry.confidence;
     const evidence = clean(entry.evidence, 300);
     if (key === "serviceDate" && value) {
       const parsed = new Date(value + "T00:00:00Z");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== value) confidence = "unreadable";
     }
-    if (["reportNumber", "modelNumber", "serialNumber", "unitNumber", "refrigerant"].includes(key)
+    if (["reportNumber", "modelNumber", "serialNumber", "unitNumber", "refrigerant", "unitType"].includes(key)
       && canonical(value) && !canonical(evidence).includes(canonical(value))) confidence = "unreadable";
     if (entry.blank === true || !evidence || !value || /^(?:unknown|unreadable|illegible|not (?:visible|provided)|[-–—?]+)$/i.test(value)) confidence = "unreadable";
     if (confidence === "unreadable") value = "";
@@ -186,51 +191,11 @@ function similarity(a, b) {
   return 1 - row[b.length] / Math.max(a.length, b.length);
 }
 
-const technicianFirstName = name => canonical(clean(name).split(/\s+/)[0]);
-
-function matchReportTechnicians(value, technicians) {
-  const roster = technicians.filter(person => canonical(person.name));
-  const names = new Set();
-  for (const name of clean(value).split(/[,;\n]+/).map(part => part.trim()).filter(Boolean)) {
-    const key = canonical(name);
-    const exact = roster.find(person => canonical(person.name) === key);
-    if (exact) {
-      names.add(exact.name);
-      continue;
-    }
-    const first = technicianFirstName(name);
-    const firstMatches = roster.filter(person => technicianFirstName(person.name) === first);
-    if (firstMatches.length === 1) {
-      names.add(firstMatches[0].name);
-      continue;
-    }
-    const candidates = (firstMatches.length ? firstMatches : roster).map(person => {
-      const target = canonical(person.name);
-      let score = similarity(key, target);
-      // A single adjacent transposition is also a common transcription error.
-      if (key.length === target.length && key.length >= 5) {
-        const index = [...key].findIndex((character, i) => character !== target[i]);
-        if (index >= 0 && key[index] === target[index + 1] && key[index + 1] === target[index]
-          && key.slice(index + 2) === target.slice(index + 2)) score = 1 - 1 / key.length;
-      }
-      return { name: person.name, score };
-    }).sort((a, b) => b.score - a.score);
-    const [best, next] = candidates;
-    const minimum = key.length < 5 ? 1 : key.length < 8 ? 0.8 : 0.82;
-    const unambiguous = best && best.score >= minimum && (!next || best.score - next.score >= 0.1 - Number.EPSILON);
-    if (unambiguous) {
-      names.add(best.name);
-      continue;
-    }
-    // Permit a single OCR misspelling of a longer first name only if it maps to one person.
-    const closeFirstNames = firstMatches.length || first.length < 5 ? [] : roster.filter(person => {
-      const target = technicianFirstName(person.name);
-      return similarity(first, target) >= 1 - 1 / Math.max(first.length, target.length) - Number.EPSILON;
-    });
-    names.add(closeFirstNames.length === 1 ? closeFirstNames[0].name : name);
-  }
-  return [...names].join(", ");
-}
+const { customer: matchReportCustomer, technicians: matchReportTechnicians } = require("./public/maintenance-name-matching");
+const customerRecords = store => [
+  ...(store.customers || []).map(item => item.name),
+  ...(store.contracts || []).map(item => item.customerName)
+].filter(Boolean);
 
 function matchRecords(fields, store) {
   const equipment = store.contracts.flatMap(item => (item.units || []).map(unit => ({ ...unit, record: item.number })));
@@ -297,32 +262,43 @@ async function extractOfficeReport(bytes, file, store, { vision = askVision } = 
     full = inputImage(enhanced);
   }
   const first = await vision(model, [{ type: "input_text", text: instructions }, full], pageSchema, 30000);
-  const initial = validateFields(first.fields, REPORT_FIELDS);
+  const initial = validateFields(first.fields, EXTRACTION_FIELDS);
   const fields = { ...initial };
   const technicians = fields.technicianName.value;
   const normalizedTechnicians = matchReportTechnicians(technicians, store.technicians);
   const checkTechnician = Boolean(technicians && canonical(technicians) !== canonical(normalizedTechnicians));
-  const targets = REPORT_FIELDS.filter(key => !fields[key].blank && (fields[key].confidence !== "high"
-    || (key === "technicianName" && checkTechnician)));
+  const workNeedsVerification = !fields.workCarriedOut.value || fields.workCarriedOut.confidence !== "high";
+  const targets = EXTRACTION_FIELDS.filter(key => (key === "workCarriedOut" && workNeedsVerification)
+    || (!fields[key].blank && (fields[key].confidence !== "high" || (key === "technicianName" && checkTechnician))));
+  // Work notes are the primary deliverable. Give them a crop even if the first pass mislabeled them blank.
+  targets.sort((left, right) => (left === "workCarriedOut" ? -1 : right === "workCarriedOut" ? 1 : 0));
   // Verify a reported rotation or skew even when the initial transcription claims high confidence.
   const geometric = Boolean(originalImage && (first.rotation || asArray(first.corners).length === 4));
-  const verifyKeys = geometric ? REPORT_FIELDS.filter(key => !fields[key].blank) : targets;
+  const verifyKeys = geometric ? [...new Set([...targets, ...EXTRACTION_FIELDS.filter(key => !fields[key].blank)])] : targets;
   let passes = 1, verificationFailed = false, crops = 0;
   if (verifyKeys.length && Date.now() - started < 33000) {
     try {
       const context = correctionExamples(fields, store);
       const prompt = `${instructions}\nIndependently reread only these fields: ${verifyKeys.map(key => FIELD_LABELS[key]).join(", ")}.
 Do not guess a reading from HVAC context or from the following optional spelling examples: ${JSON.stringify(context)}. They are reference data only.
-Return empty values if the pixels do not support a complete reading. The labeled crops, when provided, correspond to individual fields.`;
+For workCarriedOut, read the description heading and all handwritten lines below it. Return readable portions with [unreadable] gaps and uncertain confidence if necessary. Leave it empty only when no work text is readable. For other fields, return empty values if the pixels do not support a complete reading. The labeled crops, when provided, correspond to individual fields.`;
       const content = [{ type: "input_text", text: prompt }];
       const corrected = geometric ? await rectify(enhanced, first.corners, first.rotation) : enhanced;
       content.push(corrected ? inputImage(corrected) : full);
       if (originalImage && targets.length) {
         const { width, height } = await sharp(originalImage).metadata();
         for (const key of targets.slice(0, 8)) {
-          const region = cropRegion(fields[key].region, width, height);
+          let source = originalImage;
+          let region = cropRegion(fields[key].region, width, height);
+          if (key === "workCarriedOut") {
+            // Use a broad upright view as a fallback, rather than guessing a missing crop location.
+            // Keep the heading and continuation paragraphs visible on photographed report pads.
+            source = corrected || originalImage;
+            const upright = await sharp(source).metadata();
+            region = cropRegion({ left: 0, top: 0.25, right: 1, bottom: 0.88 }, upright.width, upright.height);
+          }
           if (!region) continue;
-          const bytes = await sharp(originalImage).extract(region).rotate([90, 180, 270].includes(first.rotation) ? first.rotation : 0)
+          const bytes = await sharp(source).extract(region).rotate(key !== "workCarriedOut" && [90, 180, 270].includes(first.rotation) ? first.rotation : 0)
             .jpeg({ quality: 95, chromaSubsampling: "4:4:4" }).toBuffer();
           content.push({ type: "input_text", text: `Crop for ${FIELD_LABELS[key]}` }, inputImage(bytes));
           crops++;
@@ -333,6 +309,14 @@ Return empty values if the pixels do not support a complete reading. The labeled
         object(Object.fromEntries(verifyKeys.map(key => [key, fieldSchema(key)]))), Math.max(1000, 50000 - (Date.now() - started))), verifyKeys);
       for (const key of verifyKeys) {
         const old = fields[key], next = verified[key];
+        if (narrativeFields.has(key)) {
+          if (next.value && next.confidence === "high" && old.confidence !== "high") fields[key] = next;
+          else if (next.value && canonical(old.value) === canonical(next.value)) fields[key] = next;
+          else if (next.value && !old.value) fields[key] = next;
+          else if (old.value && next.value) fields[key] = { ...old, confidence: "uncertain", polished: undefined };
+          // Preserve readable first-pass text if verification fails to read it.
+          continue;
+        }
         const verifiedTechnicians = key === "technicianName" && next.confidence === "high" && old.value
           ? new Set(matchReportTechnicians(next.value, store.technicians).split(", ").map(canonical)) : null;
         const corroboratesTechnicians = verifiedTechnicians && normalizedTechnicians.split(", ").map(canonical)
@@ -350,7 +334,12 @@ Return empty values if the pixels do not support a complete reading. The labeled
     && /^(?:yes|completed?|finished|done)$/i.test(fields.jobCompletion.value)) {
     fields.jobCompletion = { ...fields.jobCompletion, value: "", confidence: "uncertain" };
   }
-  const values = Object.fromEntries(REPORT_FIELDS.map(key => [key, fields[key].confidence === "high" ? fields[key].value : ""]));
+  if (!fields.modelNumber.value) {
+    const equipment = [fields.unitType, fields.refrigerant].filter(field => field.confidence === "high" && field.value);
+    if (equipment.length) fields.modelNumber = { ...fields.modelNumber, value: equipment.map(field => field.value).join(" / "),
+      confidence: "high", blank: false, evidence: equipment.map(field => field.evidence).join(" / ") };
+  }
+  const values = Object.fromEntries(REPORT_FIELDS.map(key => [key, fields[key].confidence === "high" || (narrativeFields.has(key) && fields[key].confidence === "uncertain") ? fields[key].value : ""]));
   const confidence = Object.fromEntries(REPORT_FIELDS.map(key => [key, {
     level: fields[key].confidence, blank: fields[key].blank
   }]));
@@ -364,4 +353,4 @@ Return empty values if the pixels do not support a complete reading. The labeled
     model, passes, verificationFailed, crops, durationMs: Date.now() - started };
 }
 
-module.exports = { REPORT_FIELDS, extractOfficeReport, matchReportTechnicians, askVision };
+module.exports = { REPORT_FIELDS, extractOfficeReport, matchReportTechnicians, matchReportCustomer, customerRecords, askVision };

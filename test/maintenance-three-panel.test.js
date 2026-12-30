@@ -7,10 +7,10 @@ async function harness(storage=new Map([['maintenance-service-report-view','stan
    {id:'r3',number:'REPORT-3',type:'Digital Checklist',status:'Submitted',submittedAt:'2026-12-22T12:00:00Z',fileIds:[],details:{},extracted:{},history:[]}],
   files:[{id:'image',mimeType:'image/jpeg',originalName:'original.jpg',kind:'original'},{id:'photo',mimeType:'image/png',originalName:'service.png',kind:'photo'},{id:'pdf',mimeType:'application/pdf',originalName:'original.pdf',kind:'original'}]};
  const listeners={},writes=[],image={style:{}},zoom={textContent:''};let fullscreen=0;
- const root={innerHTML:'',closest:()=>({scrollTop:0}),contains:()=>false,querySelector:selector=>selector==='[data-sr-document-image]'?image:selector==='.sr-document-zoom'?zoom:selector==='.sr-document-panel'?{requestFullscreen:async()=>fullscreen++}:null,addEventListener:(name,fn)=>listeners[name]=fn};
+ const root={innerHTML:'',closest:()=>({scrollTop:0}),contains:()=>false,querySelector:selector=>selector==='.maint-page'?{insertAdjacentHTML:(_position,html)=>root.innerHTML+=html}:selector==='[data-sr-document-image]'?image:selector==='.sr-document-zoom'?zoom:selector==='.sr-document-panel'?{requestFullscreen:async()=>fullscreen++}:null,addEventListener:(name,fn)=>listeners[name]=fn};
  const ctx={document:{querySelector:()=>root,body:{classList:{remove(){},toggle(){}}},addEventListener(){},activeElement:null},window:{scrollY:0,scrollTo(){},setTimeout(){}},localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},fetch:async(url,options={})=>{if(options.method&&options.method!=='GET')writes.push({url,options});return {ok:true,headers:{get:()=> 'application/json'},json:async()=>summary};},Intl,Date,FormData,CSS:{escape:v=>v},setTimeout};
  vm.createContext(ctx);
- for(const name of ['maintenance-billing.js','maintenance-three-panel.js','maintenance-report-grid.js','maintenance.js'])vm.runInContext(read(name),ctx);
+ for(const name of ['maintenance-name-matching.js','maintenance-billing.js','maintenance-three-panel.js','maintenance-report-grid.js','maintenance.js'])vm.runInContext(read(name),ctx);
  await ctx.window.maintenanceModule.open('reports');
  const click=async(action,extra={})=>{const button={dataset:{action,...extra},classList:{contains:()=>false}};button.closest=()=>button;await listeners.click({target:button});};
  const change=(selector,value)=>listeners.change({target:{value,matches:pattern=>pattern===selector,dataset:{}}});
@@ -72,28 +72,28 @@ test('numbered pagination navigates pages, disables unavailable arrows and retai
  assert.equal(h.writes.length,0);
 });
 
-test('Grid View has nine lazy thumbnail cards per page, guarded menus and return navigation to the same page',async()=>{
+test('Grid View has 50 lazy thumbnail cards per page, guarded menus and return navigation to the same page',async()=>{
  const h=await harness();
  const source=h.summary.reports[0],statuses=['Pending Review','Approved','Submitted','Revision','Rejected'];
- h.summary.reports=Array.from({length:25},(_,index)=>({...source,id:`grid-${index}`,number:`GRID-${index+1}`,status:statuses[index%5],
+ h.summary.reports=Array.from({length:125},(_,index)=>({...source,id:`grid-${index}`,number:`GRID-${index+1}`,status:statuses[index%5],
   originalFileId:index===1?'pdf':index===2?'':'image',fileIds:index===1?['pdf']:index===2?[]:['image']}));
  const before=JSON.stringify(h.summary);
  h.change('[data-report-page-size]','20');
  await h.click('sr-view',{view:'grid'});
- assert.match(h.root.innerHTML,/sr-grid-view/);assert.match(h.root.innerHTML,/1–9 of 25/);
- assert.equal((h.root.innerHTML.match(/<article class="sr-grid-card/g)||[]).length,9);
+ assert.match(h.root.innerHTML,/sr-grid-view/);assert.match(h.root.innerHTML,/1–50 of 125/);
+ assert.equal((h.root.innerHTML.match(/<article class="sr-grid-card/g)||[]).length,50);
  assert.match(h.root.innerHTML,/loading="lazy" decoding="async"/);assert.match(h.root.innerHTML,/PDF report/);assert.match(h.root.innerHTML,/sr-grid-document-placeholder/);
  assert.match(h.root.innerHTML,/sr-grid-card green/);assert.match(h.root.innerHTML,/sr-grid-card amber/);assert.match(h.root.innerHTML,/sr-grid-card blue/);assert.match(h.root.innerHTML,/sr-grid-card red/);assert.match(h.root.innerHTML,/sr-grid-card violet/);
  assert.match(h.root.innerHTML,/Hasan Khan/);assert.match(h.root.innerHTML,/Not linked/);
  await h.click('sr-grid-menu',{id:'grid-1'});assert.match(h.root.innerHTML,/Re-Edit/);assert.match(h.root.innerHTML,/data-kind="reports" data-id="grid-1"/);
  h.summary.viewerRole='mts';await h.ctx.window.maintenanceModule.refresh();assert.doesNotMatch(h.root.innerHTML,/Re-Edit/);assert.doesNotMatch(h.root.innerHTML,/data-action="edit-report" data-id="grid-1"/);assert.doesNotMatch(h.root.innerHTML,/data-kind="reports" data-id="grid-1"/);
  h.summary.viewerRole='admin';
- await h.click('sr-page',{page:'2'});assert.match(h.root.innerHTML,/10–18 of 25/);assert.equal((h.root.innerHTML.match(/<article class="sr-grid-card/g)||[]).length,9);
- await h.click('sr-grid-open',{id:'grid-9',reportIndex:'9'});assert.match(h.root.innerHTML,/sr-grid-layout has-detail/);assert.match(h.root.innerHTML,/class="sr-detail"/);assert.match(h.root.innerHTML,/GRID-10/);assert.match(h.root.innerHTML,/data-action="review-approve" data-id="grid-9"/);assert.match(h.root.innerHTML,/class="sr-grid-directory"/);
+ await h.click('sr-page',{page:'2'});assert.match(h.root.innerHTML,/51–100 of 125/);assert.equal((h.root.innerHTML.match(/<article class="sr-grid-card/g)||[]).length,50);
+ await h.click('sr-grid-open',{id:'grid-50',reportIndex:'50'});assert.match(h.root.innerHTML,/sr-grid-layout has-detail/);assert.match(h.root.innerHTML,/class="sr-detail"/);assert.match(h.root.innerHTML,/GRID-51/);assert.match(h.root.innerHTML,/data-action="review-approve" data-id="grid-50"/);assert.match(h.root.innerHTML,/class="sr-grid-directory"/);
  assert.equal(h.storage.get('maintenance-service-report-view'),'grid');
- await h.click('close-report');assert.match(h.root.innerHTML,/10–18 of 25/);
- await h.click('sr-grid-open',{id:'grid-10',reportIndex:'10'});await h.click('close-report');assert.match(h.root.innerHTML,/10–18 of 25/);assert.doesNotMatch(h.root.innerHTML,/sr-grid-layout has-detail/);
- await h.click('sr-page-next');assert.match(h.root.innerHTML,/19–25 of 25/);assert.equal((h.root.innerHTML.match(/<article class="sr-grid-card/g)||[]).length,7);
+ await h.click('close-report');assert.match(h.root.innerHTML,/51–100 of 125/);
+ await h.click('sr-grid-open',{id:'grid-51',reportIndex:'51'});await h.click('close-report');assert.match(h.root.innerHTML,/51–100 of 125/);assert.doesNotMatch(h.root.innerHTML,/sr-grid-layout has-detail/);
+ await h.click('sr-page-next');assert.match(h.root.innerHTML,/101–125 of 125/);assert.equal((h.root.innerHTML.match(/<article class="sr-grid-card/g)||[]).length,25);
  assert.match(h.root.innerHTML.match(/<button[^>]*data-action="sr-page-next"[^>]*>/)[0],/disabled/);
  const fallback={hidden:true},brokenImage={hidden:false,matches:selector=>selector==='[data-sr-grid-thumbnail]',parentElement:{querySelector:()=>fallback}};
  h.listeners.error({target:brokenImage});assert.equal(brokenImage.hidden,true);assert.equal(fallback.hidden,false);
@@ -223,14 +223,45 @@ test('Indexed report lookups preserve linked fields and numeric sorting with a l
  h.summary.reports=Array.from({length:1200},(_,i)=>({...base,id:`large-${i}`,number:`REPORT-${i+1}`,workOrderId:'job-1',extracted:{...base.extracted,technicianName:'Other Engineer, Hasan Khan'}}));
  await h.click('sr-view',{view:'grid'});
  h.change('[data-report-sort]','number');
- assert.match(h.root.innerHTML,/1–9 of 1200/);
+ assert.match(h.root.innerHTML,/1–50 of 1200/);
  assert.match(h.root.innerHTML,/Linked Customer/);assert.match(h.root.innerHTML,/Linked Site/);assert.match(h.root.innerHTML,/WO-LINKED/);
  assert(h.root.innerHTML.indexOf('Service report REPORT-2')<h.root.innerHTML.indexOf('Service report REPORT-9'));
- await h.click('sr-page-next');assert.match(h.root.innerHTML,/10–18 of 1200/);assert.match(h.root.innerHTML,/Service report REPORT-10/);
+ await h.click('sr-page-next');assert.match(h.root.innerHTML,/51–100 of 1200/);assert.match(h.root.innerHTML,/Service report REPORT-51/);
  assert.equal(h.writes.length,0);
 });
 
 
+test('Approve submits once without a drawer and updates only after server confirmation',async()=>{
+ const h=await harness();await h.click('sr-view',{view:'grid'});await h.click('sr-grid-open',{id:'r1'});
+ const requests=[];let confirmApproval;
+ h.ctx.fetch=(url,options={})=>{
+  if(options.method==='POST'){
+   requests.push({url,body:JSON.parse(options.body)});
+   return new Promise(resolve=>{confirmApproval=()=>resolve({ok:true,headers:{get:()=> 'application/json'},json:async()=>({...h.summary.reports[0],status:'Approved',reviewedBy:'Admin',history:[{action:'Approved'}]})});});
+  }
+  return new Promise(()=>{});
+ };
+ const pending=h.click('review-approve',{id:'r1'});
+ assert.equal(requests.length,1);assert.deepEqual(requests[0].body,{decision:'Approved',reason:''});
+ assert.doesNotMatch(h.root.innerHTML,/Approve Service Report|maintReviewForm|Service report approved/);
+ assert.equal(h.summary.reports[0].status,'Pending Review');
+ await h.click('review-approve',{id:'r1'});assert.equal(requests.length,1);
+ confirmApproval();await pending;
+ assert.equal(h.summary.reports[0].status,'Approved');assert.match(h.root.innerHTML,/Service report approved/);
+ assert.doesNotMatch(h.root.innerHTML,/data-action="review-approve"/);
+ await h.click('review-approve',{id:'r1'});assert.equal(requests.length,1);
+});
+
+test('Failed direct approval keeps the report pending and permits retry',async()=>{
+ const h=await harness();await h.click('open-report',{id:'r1'});
+ h.ctx.fetch=async()=>({ok:false,status:403,json:async()=>({error:'Approval not permitted'})});
+ await h.click('review-approve',{id:'r1'});
+ assert.equal(h.summary.reports[0].status,'Pending Review');
+ assert.match(h.root.innerHTML,/Approval not permitted/);assert.match(h.root.innerHTML,/data-action="review-approve"/);
+ assert.doesNotMatch(h.root.innerHTML,/Service report approved|Approve Service Report/);
+ await h.click('review-revision',{id:'r1'});assert.match(h.root.innerHTML,/Request Revision Service Report/);
+ await h.click('close-drawer');await h.click('review-reject',{id:'r1'});assert.match(h.root.innerHTML,/Reject Service Report/);
+});
 test("office upload shows saved progress and opens the original beside flagged fields", async () => {
  const h = await harness();
  const image = h.summary.files[0];
@@ -263,4 +294,45 @@ test("office upload shows saved progress and opens the original beside flagged f
  assert.doesNotMatch(h.root.innerHTML,/name="extracted_unitNumber"/);
  assert.match(h.root.innerHTML,/class="maint-report-tech-tag" title="Registered technician">Hasan Khan/);
  assert.match(h.root.innerHTML,/class="maint-report-tech-tag is-external" title="Outside technician">Outside Engineer/);
+});
+
+
+test("existing reports match customer and technician names when opened and flag unmatched names",async()=>{
+ const h=await harness(),item=h.summary.reports[0];
+ h.summary.customers=[{id:"customer",name:"Citymax"}];
+ item.extracted.customerName="Citymx Hotel Sharjah";
+ item.extracted.technicianName="Mr. Hasan Ali Khan, Outside Engineer";
+ const before=JSON.stringify(item);
+ await h.click('edit-report',{id:'r1'});
+ assert.match(h.root.innerHTML,/value="Citymax" class=""/);
+ assert.match(h.root.innerHTML,/Registered technician">Hasan Khan/);
+ assert.match(h.root.innerHTML,/Outside technician">Outside Engineer/);
+ assert.equal(JSON.stringify(item),before);
+ await h.click('close-drawer');
+ item.extracted.customerName="Unknown new customer";
+ await h.click('edit-report',{id:'r1'});
+ assert.match(h.root.innerHTML,/value="Unknown new customer" class="is-unmatched"/);
+ assert.equal(h.writes.length,0);
+});
+
+test("blank work notes can be reread without reopening the full extraction workflow",async()=>{
+ const h=await harness(),item=h.summary.reports[0];
+ item.type="Handwritten Upload";
+ item.extracted={...item.extracted,workCarriedOut:""};
+ item.details={...item.details,workCarriedOut:""};
+ item.extraction={status:"reviewed",corrections:[]};
+ await h.click('open-report',{id:item.id});
+ assert.match(h.root.innerHTML,/Read work notes/);
+ const urls=[];
+ h.ctx.fetch=async url=>{
+  urls.push(url);
+  return {ok:true,headers:{get:()=>"application/json"},json:async()=>({...item,
+   extracted:{...item.extracted,workCarriedOut:"Replaced the compressor."},
+   details:{...item.details,workCarriedOut:"Replaced the compressor."},
+   extraction:{status:"ready",confidence:{workCarriedOut:{level:"uncertain",blank:false}}}})};
+ };
+ await h.click('sr-run-extraction',{id:item.id,field:'workCarriedOut'});
+ assert.equal(urls[0],`/api/maintenance/reports/${item.id}/extract?field=workCarriedOut`);
+ assert.match(h.root.innerHTML,/Replaced the compressor/);
+ assert.match(h.root.innerHTML,/Uncertain · check original/);
 });

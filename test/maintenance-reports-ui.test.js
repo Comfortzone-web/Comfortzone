@@ -46,7 +46,7 @@ test("service report directory, filters, details and review controls remain live
       activeElement: null, addEventListener: (name, callback) => { documentListeners[name] = callback; } },
     window: { scrollY: 0, scrollTo() {}, setTimeout() {}, showMaintenance: (...args) => routes.push(args) },
     fetch: async url => ({ ok: true, headers: { get: () => "application/json" }, json: async () =>
-      String(url).includes("/reports/upload?submit=1")
+      String(url).endsWith("/r1/review") ? {...summary.reports.find(item => item.id === "r1"),status:"Approved"} : String(url).includes("/reports/upload?submit=1")
         ? { report: uploadedReport, file: { id: "uploaded-file", originalName: "paper.jpg", mimeType: "image/jpeg", kind: "original" } }
         : summary }),
     localStorage: {getItem: () => "standard", setItem() {}},
@@ -157,8 +157,10 @@ test("service report directory, filters, details and review controls remain live
   assert.doesNotMatch(root.innerHTML, /Report image preview/);
 
   await click("review-approve", { id: "r1" });
-  assert.match(root.innerHTML, /Approve Service Report/);
-  await click("close-drawer");
+  assert.doesNotMatch(root.innerHTML, /Approve Service Report/);
+  assert.doesNotMatch(root.innerHTML, /data-action="review-approve"/);
+  summary.reports.find(item => item.id === "r1").status="Pending Review";
+  await context.window.maintenanceModule.refresh();
   await click("review-revision", { id: "r1" });
   assert.match(root.innerHTML, /Request Revision Service Report/);
   await click("close-drawer");
@@ -217,7 +219,7 @@ test("service report directory, filters, details and review controls remain live
   assert.match(root.innerHTML, /Save Changes/);
   assert.doesNotMatch(root.innerHTML, /Submit for Review|Review Extracted Details/);
 
-  const customerField = { value: "Villa 14", name: "extracted_customerName", setAttribute() {}, removeAttribute() {} };
+  const customerField = { classList: { toggle() {} }, value: "Villa 14", name: "extracted_customerName", setAttribute() {}, removeAttribute() {} };
   const siteField = { value: "Nad al Shiba" }, amcField = { value: "", innerHTML: "" };
   const form = { elements: { namedItem: name => ({ extracted_customerName: customerField,
     extracted_siteName: siteField, contractId: amcField })[name] } };

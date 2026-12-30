@@ -5,7 +5,7 @@ const { extractOfficeReport, matchReportTechnicians, REPORT_FIELDS } = require("
 
 const region = { left: 0.1, top: 0.1, right: 0.85, bottom: 0.25 };
 const entry = (value, confidence = "high", evidence = value) => ({ value, confidence, evidence, blank: false, region });
-const emptyFields = () => Object.fromEntries(REPORT_FIELDS.map(key => [key, { ...entry("", "unreadable"), blank: true }]));
+const emptyFields = () => Object.fromEntries([...REPORT_FIELDS, "unitType"].map(key => [key, { ...entry("", "unreadable"), blank: true }]));
 const store = {
   customers: [{ name: "Cedar Villa" }], contracts: [{ number: "AMC-1", site: "West Annex", units: [{ reference: "AHU-02" }] }],
   workOrders: [], technicians: [{ name: "Sample Technician" }], reports: [{
@@ -71,7 +71,7 @@ test("clear PDF fields use one pass, while blank fields remain blank", async () 
       requests++;
       assert.equal(content[1].type, "input_file");
       return { rotation: 0, corners: [], fields: { ...emptyFields(), reportNumber: entry("1234"),
-        serviceDate: entry("2026-12-27", "high", "27/12/2026") } };
+        serviceDate: entry("2026-12-27", "high", "27/12/2026"), workCarriedOut: entry("Cleaned filters.") } };
     }
   });
   assert.equal(requests, 1);
@@ -110,7 +110,7 @@ test("single-page scanned PDFs support high-resolution verification crops", asyn
     }
   });
   assert.equal(result.fields.reportNumber, "SR-0407");
-  assert.equal(result.crops, 1);
+  assert.equal(result.crops, 2);
 });
 
 
@@ -138,4 +138,81 @@ test("grammar cleanup preserves the transcription and rejects changed quantities
   assert.deepEqual(result.polishedNarratives, { workCarriedOut: "The unit is running properly." });
   assert.equal(result.fields.materialsUsed, "2 capstor");
   assert.match(result.fields.remarks, /not cooling/);
+});
+
+
+test("a work section initially marked blank is reread with a broad continuation crop", async () => {
+  let calls = 0;
+  const notes = "Attend the call for compressor replacement.\nWe check the unit, replace the compressor, do vacuum and fill the gas. The unit is running properly.";
+  const result = await extractOfficeReport(await sampleReport(), { mimeType: "image/jpeg" }, store, {
+    vision: async (_model, content, schema) => {
+      if (++calls === 1) return { rotation: 0, corners: [], fields: emptyFields() };
+      assert(schema.properties.workCarriedOut);
+      assert(content.some(item => item.text === "Crop for Work carried out"));
+      const image = content.filter(item => item.type === "input_image").pop();
+      const dimensions = await sharp(Buffer.from(image.image_url.split(",")[1], "base64")).metadata();
+      assert(dimensions.width > 400);
+      assert(dimensions.height > 400);
+      return { workCarriedOut: { ...entry(notes), polished: "Attended the call for compressor replacement. Checked the unit, replaced the compressor, performed vacuuming, and charged the gas. The unit is running properly." } };
+    }
+  });
+  assert.equal(result.fields.workCarriedOut, notes);
+  assert.match(result.polishedNarratives.workCarriedOut, /charged the gas/);
+  assert.equal(result.passes, 2);
+  assert.equal(result.confidence.workCarriedOut.level, "high");
+});
+
+test("partly legible work and differing transcriptions stay visible with a review flag", async () => {
+  let calls = 0;
+  const notes = "Replaced compressor. [unreadable] The unit is running.";
+  const result = await extractOfficeReport(await sampleReport(), { mimeType: "image/jpeg" }, store, {
+    vision: async () => ++calls === 1
+      ? { rotation: 0, corners: [], fields: { ...emptyFields(), workCarriedOut: entry(notes, "uncertain") } }
+      : { workCarriedOut: entry("Replaced compressor. Charged refrigerant. Unit is running.") }
+  });
+  assert.match(result.fields.workCarriedOut, /Replaced compressor/);
+  // The focused rereading can resolve an uncertain first reading.
+  assert.equal(result.confidence.workCarriedOut.level, "high");
+
+  calls = 0;
+  const conflict = await extractOfficeReport(await sampleReport(), { mimeType: "image/jpeg" }, store, {
+    vision: async () => ++calls === 1
+      ? { rotation: 0, corners: [], fields: { ...emptyFields(), workCarriedOut: entry("Replaced compressor."), remarks: entry("Check again", "uncertain") } }
+      : { remarks: entry("", "unreadable") }
+  });
+  assert.equal(conflict.fields.remarks, "Check again");
+  assert.equal(conflict.confidence.remarks.level, "uncertain");
+});
+
+test("an empty or unreadable work section remains empty after the focused rereading", async () => {
+  const result = await extractOfficeReport(await sampleReport(), { mimeType: "image/jpeg" }, store, {
+    vision: async (_model, _content, schema) => schema.properties.fields
+      ? { rotation: 0, corners: [], fields: emptyFields() }
+      : { workCarriedOut: { ...entry("", "unreadable"), blank: true } }
+  });
+  assert.equal(result.fields.workCarriedOut, "");
+  assert.equal(result.fields.materialsUsed, "");
+  assert.equal(result.passes, 2);
+});
+
+test("written unit type and refrigerant fill an empty model without replacing a written model or guessing equipment", async () => {
+  for (const scenario of [
+    { unitType: entry("VRF"), refrigerant: entry("410"), expected: "VRF / 410" },
+    { unitType: entry("Split"), expected: "Split" },
+    { refrigerant: entry("R-32"), expected: "R-32" },
+    { unitType: entry("VRF"), refrigerant: entry("410"), modelNumber: entry("RXQ12AY"), expected: "RXQ12AY" },
+    { unitType: entry("VRF", "uncertain"), expected: "" },
+    { unitType: entry("VRF", "high", "different writing"), expected: "" },
+    { expected: "" }
+  ]) {
+    const { expected, ...written } = scenario;
+    const result = await extractOfficeReport(Buffer.from("%PDF synthetic"), { mimeType: "application/pdf", originalName: "sample.pdf" }, store, {
+      vision: async (_model, _content, schema) => schema.properties.fields
+        ? { rotation: 0, corners: [], fields: { ...emptyFields(), workCarriedOut: entry("Checked the unit."), ...written } }
+        : { unitType: entry("", "unreadable") }
+    });
+    assert.equal(result.fields.modelNumber, expected);
+    assert.equal(result.fields.refrigerant, written.refrigerant?.value || "");
+    assert.deepEqual(Object.keys(result.fields), REPORT_FIELDS, "retain the existing saved report schema");
+  }
 });

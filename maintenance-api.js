@@ -26,7 +26,7 @@ const CHECKLIST = {
     "Inspect and lubricate pantry exhaust fans."
   ]
 };
-const { REPORT_FIELDS, extractOfficeReport, matchReportTechnicians } = require("./maintenance-report-extraction");
+const { REPORT_FIELDS, extractOfficeReport, matchReportTechnicians, matchReportCustomer, customerRecords } = require("./maintenance-report-extraction");
 const FIELD_SESSION_SECONDS = 90 * 86400;
 const FIELD_SESSION_RENEW_MS = 30 * 86400000;
 const isoNow = () => new Date().toISOString();
@@ -1246,14 +1246,20 @@ function createMaintenanceApi(deps) {
 
       if (parts[0] === "reports" && parts[2] === "extract" && parts.length === 3 && req.method === "POST") {
         const attempt = random();
+        const workOnly = url.searchParams.get("field") === "workCarriedOut";
+        let previousExtractionStatus;
         const original = await storage.mutate(store => {
           const item = find(store.reports, parts[1]);
-          if (!item || item.type !== "Handwritten Upload" || !item.extraction) fail("Uploaded service report not found", 404);
-          if (item.status !== "Pending Review" || ["ready", "reviewed"].includes(item.extraction.status)) return null;
+          if (!item || item.type !== "Handwritten Upload" || (!item.extraction && !workOnly)) fail("Uploaded service report not found", 404);
+          if (item.status !== "Pending Review") return null;
+          if (workOnly && trim(item.details?.workCarriedOut || item.extracted?.workCarriedOut, 4000)) return null;
+          item.extraction ||= { status: "pending", corrections: [] };
+          if (!workOnly && ["ready", "reviewed"].includes(item.extraction.status)) return null;
           if (item.extraction.status === "processing" && Date.now() - Date.parse(item.extraction.startedAt) < 90000)
             fail("Extraction is already running. Open the report again shortly.", 409);
           const file = find(store.files, item.originalFileId);
           if (!file) fail("Original report file is unavailable", 404);
+          previousExtractionStatus = item.extraction.status;
           Object.assign(item.extraction, { status: "processing", startedAt: isoNow(), attempt });
           return file;
         });
@@ -1275,6 +1281,19 @@ function createMaintenanceApi(deps) {
           if (!report) fail("Service report not found", 404);
           if (report.extraction.attempt !== attempt || report.extraction.status !== "processing" || report.status !== "Pending Review") return report;
           delete report.extraction.attempt;
+          if (workOnly) {
+            // Recover only an empty work section. Preserve the report's other fields and manual corrections.
+            report.extraction.status = previousExtractionStatus;
+            if (!extraction?.fields.workCarriedOut || trim(report.details?.workCarriedOut || report.extracted?.workCarriedOut, 4000)) return report;
+            const work = extraction.polishedNarratives?.workCarriedOut || extraction.fields.workCarriedOut;
+            report.extracted = { ...report.extracted, workCarriedOut: work };
+            report.details = { ...report.details, workCarriedOut: work };
+            report.extraction.originalFields = { ...report.extraction.originalFields, workCarriedOut: extraction.fields.workCarriedOut };
+            report.extraction.confidence = { ...report.extraction.confidence, workCarriedOut: extraction.confidence.workCarriedOut };
+            report.extraction.status = "ready";
+            report.updatedAt = isoNow();
+            return report;
+          }
           if (!extraction) {
             report.extraction.status = "failed";
             return report;
@@ -1282,6 +1301,7 @@ function createMaintenanceApi(deps) {
           const { fields, polishedNarratives, ...review } = extraction;
           report.extraction = { ...review, status: "ready", corrections: [], originalFields: fields };
           report.extracted = { ...fields, ...polishedNarratives,
+            customerName: matchReportCustomer(fields.customerName, customerRecords(store)) || fields.customerName,
             technicianName: matchReportTechnicians(fields.technicianName, store.technicians) };
           const readNumber = trim(fields.reportNumber, 100);
           if (readNumber && !reportNumberTaken(store, readNumber, report.id)) report.number = readNumber;
@@ -1290,7 +1310,7 @@ function createMaintenanceApi(deps) {
             report.extraction.confidence.reportNumber.level = "uncertain";
             report.extraction.duplicateNumber = readNumber;
           }
-          report.details = { customerName: trim(fields.customerName, 100), workCarriedOut: report.extracted.workCarriedOut,
+          report.details = { customerName: trim(report.extracted.customerName, 100), workCarriedOut: report.extracted.workCarriedOut,
             materialsUsed: report.extracted.materialsUsed, remarks: report.extracted.remarks };
           report.updatedAt = isoNow();
           return report;

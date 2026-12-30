@@ -1336,3 +1336,5 @@
 .maint-report-tech-tag.is-external { background: #fff0db; color: #854507; }
 .maint-report-tech-tag.is-external button { color: inherit; }
 .maint-report-tech-tag.is-external button:hover { background: #ffdfb5; }
+
+#maintReportEditForm [data-report-customer-input].is-unmatched { background: #fff3e2; border-color: #e8bd82; }
