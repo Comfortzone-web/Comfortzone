@@ -1826,6 +1826,11 @@
         const approved = await request(`/api/maintenance/reports/${encodeURIComponent(id)}/review`,
           {method:"POST", body:JSON.stringify({decision:"Approved",reason:""})});
         upsert("reports", approved);
+        state.selectedReportId = null;
+        state.reportGridDetailOpen = false;
+        state.reportMoreMenu = false;
+        state.reportGridMenuId = "";
+        state.reportPreviewFileId = "";
         showSavedRecord();
         notice("Service report approved");
       } catch (error) { handleError(error); }

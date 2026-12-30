@@ -232,7 +232,7 @@ test('Indexed report lookups preserve linked fields and numeric sorting with a l
 
 
 test('Approve submits once without a drawer and updates only after server confirmation',async()=>{
- const h=await harness();await h.click('sr-view',{view:'grid'});await h.click('sr-grid-open',{id:'r1'});
+ const h=await harness();h.summary.reports[2].status='Pending Review';await h.click('sr-view',{view:'grid'});await h.click('sr-status',{status:'Pending Review'});await h.click('sr-grid-open',{id:'r1'});
  const requests=[];let confirmApproval;
  h.ctx.fetch=(url,options={})=>{
   if(options.method==='POST'){
@@ -249,6 +249,9 @@ test('Approve submits once without a drawer and updates only after server confir
  confirmApproval();await pending;
  assert.equal(h.summary.reports[0].status,'Approved');assert.match(h.root.innerHTML,/Service report approved/);
  assert.doesNotMatch(h.root.innerHTML,/data-action="review-approve"/);
+ assert.doesNotMatch(h.root.innerHTML,/class="sr-detail"|sr-grid-layout has-detail/);
+ assert.match(h.root.innerHTML,/REPORT-3/);
+ assert.equal(h.summary.reports[2].status,'Pending Review');
  await h.click('review-approve',{id:'r1'});assert.equal(requests.length,1);
 });
 
@@ -258,6 +261,7 @@ test('Failed direct approval keeps the report pending and permits retry',async()
  await h.click('review-approve',{id:'r1'});
  assert.equal(h.summary.reports[0].status,'Pending Review');
  assert.match(h.root.innerHTML,/Approval not permitted/);assert.match(h.root.innerHTML,/data-action="review-approve"/);
+ assert.match(h.root.innerHTML,/class="sr-detail"/);
  assert.doesNotMatch(h.root.innerHTML,/Service report approved|Approve Service Report/);
  await h.click('review-revision',{id:'r1'});assert.match(h.root.innerHTML,/Request Revision Service Report/);
  await h.click('close-drawer');await h.click('review-reject',{id:'r1'});assert.match(h.root.innerHTML,/Reject Service Report/);
