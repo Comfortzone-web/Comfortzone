@@ -65,7 +65,9 @@ const PROJECT_DOCUMENT_CATEGORIES = ["Shop Drawings", "Submittals", "Corresponde
 const PYTHON_EXE = process.env.PYTHON_EXE || "C:\\Users\\HP\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\python\\python.exe";
 const PDFTOPPM_EXE = process.env.PDFTOPPM_EXE || "C:\\Users\\HP\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\poppler\\Library\\bin\\pdftoppm.exe";
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
-const SUPABASE_KEY = process.env.SUPABASE_KEY || "";
+// Database records are accessed only by this authenticated server, never directly by browser clients.
+// Use the existing private server key before restricting public app_data access with RLS.
+const SUPABASE_KEY = process.env.SUPABASE_ADMINISTRATION_KEY || process.env.SUPABASE_KEY || "";
 const SUPABASE_CHEQUE_STORAGE_KEY = process.env.SUPABASE_CHEQUE_STORAGE_KEY || "";
 const SUPABASE_TABLE = process.env.SUPABASE_TABLE || "app_data";
 const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || "comfortzone-files";
